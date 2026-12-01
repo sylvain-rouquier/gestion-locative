@@ -40,6 +40,6 @@ npm test && npm run typecheck
 
 ## Déployer
 
-La CI déploie à chaque push sur `main` (migrations D1 puis Worker), avec les secrets de dépôt `CLOUDFLARE_API_TOKEN`
-et `CLOUDFLARE_ACCOUNT_ID`. À la main : `scripts/deploy.sh` (lit 1Password, pose aussi les secrets du Worker).
+La session qui fusionne une PR déploie aussitôt depuis `main` à jour : `scripts/deploy.sh` (lit la clé Cloudflare
+dans 1Password, applique les migrations D1, pose les secrets du Worker, déploie). La CI ne fait que typecheck et tests.
 Chargement initial : `scripts/deploy.sh --seed ../telos-os` (IBAN des biens dans `seed/ibans.json`, jamais commité).
