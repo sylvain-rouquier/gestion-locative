@@ -2,7 +2,9 @@
 # Déploie la gestion locative (Cloudflare Worker + D1 + KV). Idempotent, aucun secret affiché.
 #   scripts/deploy.sh            ressources, migrations, secrets, Worker
 #   scripts/deploy.sh --seed <telos-os>   en plus : chargement initial des baux et des comptes (INSERT OR IGNORE)
-# Éléments 1Password : « Cloudflare » (credential, account_id). Créés s'ils manquent dans « Telos-OS Ajouts » :
+# Éléments 1Password : « Cloudflare » (credential, account_id), « google-oauth-app » (username, credential),
+#   « google-immo » (refresh_token : envoi des mails de test depuis la boîte immo), « qonto-lmnp-ancely|causses|amouroux »
+#   (username, credential : lecture des virements). Créés s'ils manquent dans « Telos-OS Ajouts » :
 #   « Gestion locative MCP login » (phrase de connexion au MCP), « gestion-locative-doc-link-secret » (clé des liens PDF).
 # Sans 1Password mais avec CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID dans l'environnement : migrations et Worker seulement.
 set -euo pipefail
@@ -65,8 +67,21 @@ $WRANGLER deploy --minify >&2
 if [ "$CI_MODE" = 0 ]; then
   echo "→ secrets du Worker" >&2
   TMP="$(mktemp)"; chmod 600 "$TMP"; trap 'rm -f "$TMP"' EXIT
-  LOGIN="$(ensure_generated "Gestion locative MCP login")" LINK="$(ensure_generated "gestion-locative-doc-link-secret")" \
-    python3 -c 'import json,os; print(json.dumps({"LOGIN_PASSPHRASE": os.environ["LOGIN"], "DOC_LINK_SECRET": os.environ["LINK"]}))' > "$TMP"
+  export LOGIN="$(ensure_generated "Gestion locative MCP login")" LINK="$(ensure_generated "gestion-locative-doc-link-secret")"
+  export GCID="$(need google-oauth-app username)" GCS="$(need google-oauth-app credential)" RT_IMMO="$(need google-immo refresh_token)"
+  for org in ancely:qonto-lmnp-ancely causses:qonto-lmnp-causses amouroux:qonto-lmnp-amouroux; do
+    id="${org%%:*}"; item="${org#*:}"
+    export "Q_${id}=$(need "$item" username):$(need "$item" credential)"
+  done
+  python3 - "$TMP" <<'PY'
+import json, os, sys
+e = os.environ
+json.dump({
+    "LOGIN_PASSPHRASE": e["LOGIN"], "DOC_LINK_SECRET": e["LINK"],
+    "GOOGLE_CLIENT_ID": e["GCID"], "GOOGLE_CLIENT_SECRET": e["GCS"], "GOOGLE_REFRESH_TOKEN_IMMO": e["RT_IMMO"],
+    "QONTO_KEYS": json.dumps({k[2:]: v for k, v in e.items() if k.startswith("Q_")}),
+}, open(sys.argv[1], "w"))
+PY
   $WRANGLER secret bulk "$TMP" >/dev/null
 fi
 echo '{"deploy":"ok"}'

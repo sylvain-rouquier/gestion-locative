@@ -23,10 +23,21 @@ Décision d'architecture : `wiki/decisions/2026-12-01-gestion-locative-cloudflar
 Montants en centimes partout dans le code et la base, en euros dans les outils MCP. Convention du compte (celle de
 Qalimo) : un appel est négatif, un paiement positif ; le dépôt de garantie est suivi à part.
 
+## Cycle du matin (phase 3)
+
+Cron du Worker à 5h30 UTC, sans IA (`src/cycle.ts`, règles dans `src/domain/cycle.ts`) :
+1. virements entrants des trois comptes lus dans Qonto (lecture seule) et inscrits au compte du locataire reconnu dans
+   le libellé ; sinon « à attribuer » (outil `virement_affecter`). Pas de doublon avec ce qui est déjà au compte ;
+2. avis du mois suivant à partir du 25, quittance dès qu'un mois est soldé, relance du loyer à J+11 (comme Qalimo),
+   alerte à Sylvain à J+21, rappel d'attestation d'assurance toutes les 2 semaines.
+
+**MODE TEST** : chaque mail part à la boîte immo de Sylvain (`[TEST → adresse du locataire]`), jamais au locataire.
+Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la décision de mise en service.
+
 ## Outils MCP
 
-`baux_list`, `bail_get`, `compte`, `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`.
-Rien n'est envoyé à personne : les outils produisent les PDF et donnent un lien.
+`baux_list`, `bail_get`, `compte`, `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
+`cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`.
 
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».

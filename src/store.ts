@@ -1,4 +1,5 @@
 // Accès à D1 : lecture des baux et des comptes, écritures journalisées.
+import type { EnvoiFait } from "./domain/cycle.js";
 import type { Assurance, Bail, Bailleur, Bien, Ecriture, Garant, Statut, TypeEcriture } from "./domain/types.js";
 
 export interface Env {
@@ -8,6 +9,11 @@ export interface Env {
   LOGIN_PASSPHRASE?: string;
   /** Clé HMAC des liens de téléchargement des PDF. */
   DOC_LINK_SECRET?: string;
+  /** Cycle (phase 3) : envoi des mails de test depuis la boîte immo, lecture des virements Qonto. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REFRESH_TOKEN_IMMO?: string;
+  QONTO_KEYS?: string;
 }
 
 type Row = Record<string, unknown>;
@@ -112,6 +118,49 @@ export class Store {
   async documents(bailId: string) {
     const { results } = await this.db.prepare("SELECT id, type, mois, nom_fichier, montant, cree_le FROM documents WHERE bail_id = ? ORDER BY mois DESC, type").bind(bailId).all();
     return results;
+  }
+
+  async envois(): Promise<EnvoiFait[]> {
+    const { results } = await this.db.prepare("SELECT bail_id, type, mois, palier, cree_le FROM envois WHERE statut != 'echec'").all<EnvoiFait>();
+    return results;
+  }
+
+  async enregistrerEnvoi(e: { bail_id: string; type: string; mois: string; palier: number; destinataire: string; pour: string | null; sujet: string; document_id: string | null; gmail_id: string | null; statut: "envoye" | "signale" }, now: string) {
+    await this.db
+      .prepare("INSERT INTO envois (bail_id, type, mois, palier, destinataire, pour, sujet, document_id, gmail_id, statut, cree_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(e.bail_id, e.type, e.mois, e.palier, e.destinataire, e.pour, e.sujet, e.document_id, e.gmail_id, e.statut, now)
+      .run();
+  }
+
+  async derniersEnvois(limite: number) {
+    const { results } = await this.db.prepare("SELECT bail_id, type, mois, palier, pour, sujet, statut, cree_le FROM envois ORDER BY id DESC LIMIT ?").bind(limite).all();
+    return results;
+  }
+
+  async qontoVus(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const { results } = await this.db.prepare(`SELECT id FROM qonto_vus WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<{ id: string }>();
+    return new Set(results.map((r) => r.id));
+  }
+
+  async noterQonto(v: { id: string; bien_id: string; date: string; montant: number; libelle: string; statut: string; bail_id: string | null; ecriture_id: number | null; motif: string | null }, now: string) {
+    await this.db
+      .prepare("INSERT OR IGNORE INTO qonto_vus (id, bien_id, date, montant, libelle, statut, bail_id, ecriture_id, motif, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(v.id, v.bien_id, v.date, v.montant, v.libelle, v.statut, v.bail_id, v.ecriture_id, v.motif, now)
+      .run();
+  }
+
+  async qontoAAffecter() {
+    const { results } = await this.db.prepare("SELECT id, bien_id, date, montant, libelle, motif FROM qonto_vus WHERE statut = 'a_affecter' ORDER BY date").all();
+    return results;
+  }
+
+  async affecterQonto(id: string, bailId: string, ecritureId: number) {
+    await this.db.prepare("UPDATE qonto_vus SET statut = 'affecte', bail_id = ?, ecriture_id = ? WHERE id = ? AND statut = 'a_affecter'").bind(bailId, ecritureId, id).run();
+  }
+
+  async qontoVu(id: string) {
+    return this.db.prepare("SELECT * FROM qonto_vus WHERE id = ?").bind(id).first<{ id: string; bien_id: string; date: string; montant: number; libelle: string; statut: string }>();
   }
 
   async journal(action: string, cible: string, details: unknown, now: string) {

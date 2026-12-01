@@ -2,6 +2,7 @@
 // clients, un seul utilisateur, Sylvain, qui se connecte avec la phrase secrète 1Password « Gestion locative MCP login »),
 // et liens signés vers les PDF. README.md.
 import OAuthProvider, { AuthorizationError, CimdFetchError, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
+import { lancerCycle } from "./cycle.js";
 import { lienValide } from "./mcp/liens.js";
 import { handleMcpHttp } from "./mcp/protocol.js";
 import { INSTRUCTIONS, TOOLS } from "./mcp/tools.js";
@@ -128,6 +129,11 @@ const defaultHandler = {
 let provider: OAuthProvider<Env> | undefined;
 
 export default {
+  /** Cron du matin (wrangler.toml) : le cycle, sans IA. MODE TEST : les mails vont à la boîte immo. */
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    const now = new Date();
+    ctx.waitUntil(lancerCycle(env, { today: now.toISOString().slice(0, 10), now: now.toISOString(), essai: false }).then(() => undefined));
+  },
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
     provider ??= new OAuthProvider<Env>({
       apiRoute: "/mcp",
