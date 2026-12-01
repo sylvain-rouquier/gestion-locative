@@ -1,0 +1,72 @@
+#!/bin/bash
+# Déploie la gestion locative (Cloudflare Worker + D1 + KV). Idempotent, aucun secret affiché.
+#   scripts/deploy.sh            ressources, migrations, secrets, Worker
+#   scripts/deploy.sh --seed <telos-os>   en plus : chargement initial des baux et des comptes (INSERT OR IGNORE)
+# Éléments 1Password : « Cloudflare » (credential, account_id). Créés s'ils manquent dans « Telos-OS Ajouts » :
+#   « Gestion locative MCP login » (phrase de connexion au MCP), « gestion-locative-doc-link-secret » (clé des liens PDF).
+# En CI (CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID déjà posés, pas de 1Password) : migrations et Worker seulement.
+set -euo pipefail
+trap 'echo "échec ligne $LINENO" >&2' ERR
+cd "$(dirname "$0")/.."
+WRANGLER="npx --no-install wrangler"
+DB_NAME="gestion-locative"
+KV_TITLE="gestion-locative-oauth"
+
+secret() { # secret <élément> <champ>
+  local v
+  for vault in "Telos-OS Agent" "Telos-OS Ajouts"; do
+    v="$(op read --no-newline "op://$vault/$1/$2" 2>/dev/null)" && [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+  done
+  return 1
+}
+need() { secret "$1" "$2" || { echo "élément 1Password introuvable : « $1 » (champ $2)" >&2; exit 1; }; }
+ensure_generated() {
+  secret "$1" password >/dev/null || op item create --vault "Telos-OS Ajouts" --category password --title "$1" \
+    --generate-password='40,letters,digits' >/dev/null
+  need "$1" password
+}
+
+CI_MODE=0
+if [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && ! command -v op >/dev/null; then CI_MODE=1; fi
+if [ "$CI_MODE" = 0 ]; then
+  export CLOUDFLARE_API_TOKEN="$(need Cloudflare credential)"
+  export CLOUDFLARE_ACCOUNT_ID="$(need Cloudflare account_id)"
+fi
+CF="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+cf() { curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' "$@"; }
+py() { python3 -c "import sys,json; d=json.load(sys.stdin); $1"; }
+
+echo "→ base D1 et espace KV" >&2
+DB_ID="$(cf "$CF/d1/database?name=$DB_NAME" | py "print(next((x['uuid'] for x in d['result'] if x['name']=='$DB_NAME'),''))")"
+[ -n "$DB_ID" ] || DB_ID="$(cf -X POST "$CF/d1/database" -d "{\"name\":\"$DB_NAME\",\"primary_location_hint\":\"weur\"}" | py "print(d['result']['uuid'])")"
+KV_ID="$(cf "$CF/storage/kv/namespaces?per_page=100" | py "print(next((n['id'] for n in d['result'] if n['title']=='$KV_TITLE'),''))")"
+[ -n "$KV_ID" ] || KV_ID="$(cf -X POST "$CF/storage/kv/namespaces" -d "{\"title\":\"$KV_TITLE\"}" | py "print(d['result']['id'])")"
+python3 - "$DB_ID" "$KV_ID" <<'PY'
+import re, sys
+s = open("wrangler.toml").read()
+s = re.sub(r'(database_id = )"[^"]*"', rf'\1"{sys.argv[1]}"', s)
+s = re.sub(r'(\[\[kv_namespaces\]\][^\[]*?\nid = )"[^"]*"', rf'\1"{sys.argv[2]}"', s, flags=re.S)
+open("wrangler.toml", "w").write(s)
+PY
+
+echo "→ migrations" >&2
+$WRANGLER d1 migrations apply "$DB_NAME" --remote >&2
+
+if [ "${1:-}" = "--seed" ]; then
+  echo "→ chargement initial" >&2
+  mkdir -p seed
+  node scripts/seed.mjs "${2:-../telos-os}" > seed/seed.sql
+  $WRANGLER d1 execute "$DB_NAME" --remote --file seed/seed.sql >&2
+fi
+
+echo "→ Worker" >&2
+$WRANGLER deploy --minify >&2
+
+if [ "$CI_MODE" = 0 ]; then
+  echo "→ secrets du Worker" >&2
+  TMP="$(mktemp)"; chmod 600 "$TMP"; trap 'rm -f "$TMP"' EXIT
+  LOGIN="$(ensure_generated "Gestion locative MCP login")" LINK="$(ensure_generated "gestion-locative-doc-link-secret")" \
+    python3 -c 'import json,os; print(json.dumps({"LOGIN_PASSPHRASE": os.environ["LOGIN"], "DOC_LINK_SECRET": os.environ["LINK"]}))' > "$TMP"
+  $WRANGLER secret bulk "$TMP" >/dev/null
+fi
+echo '{"deploy":"ok"}'
