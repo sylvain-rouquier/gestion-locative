@@ -1,0 +1,23 @@
+{
+  "name": "gestion-locative",
+  "private": true,
+  "type": "module",
+  "description": "Gestion locative des colocations de Sylvain : baux, écritures, avis d'échéance et quittances (Cloudflare Workers, D1, MCP). Remplace Qalimo (LIFE-211).",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "seed": "node scripts/seed.mjs",
+    "deploy": "bash scripts/deploy.sh"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.2.4",
+    "pdf-lib": "1.17.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20251014.0",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4",
+    "wrangler": "4.20.0",
+    "yaml": "2.8.1"
+  }
+}

@@ -1,0 +1,17 @@
+# Gestion locative des colocations (LIFE-211). Déploiement : scripts/deploy.sh (ou la CI sur main).
+name = "gestion-locative"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gestion-locative"
+database_id = "9effa8df-a0b1-43c2-b693-1f09477fe2a6"
+migrations_dir = "migrations"
+
+# Jetons OAuth (hachés) et clients enregistrés.
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "86aa96f5fd7246b098a23e946eccce29"
