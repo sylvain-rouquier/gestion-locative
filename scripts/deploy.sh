@@ -4,7 +4,7 @@
 #   scripts/deploy.sh --seed <telos-os>   en plus : chargement initial des baux et des comptes (INSERT OR IGNORE)
 # Éléments 1Password : « Cloudflare » (credential, account_id). Créés s'ils manquent dans « Telos-OS Ajouts » :
 #   « Gestion locative MCP login » (phrase de connexion au MCP), « gestion-locative-doc-link-secret » (clé des liens PDF).
-# En CI (CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID déjà posés, pas de 1Password) : migrations et Worker seulement.
+# Sans 1Password mais avec CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID dans l'environnement : migrations et Worker seulement.
 set -euo pipefail
 trap 'echo "échec ligne $LINENO" >&2' ERR
 cd "$(dirname "$0")/.."

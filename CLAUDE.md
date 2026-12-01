@@ -3,7 +3,10 @@
 Gestion locative des colocations de Sylvain (LIFE-211). Lis le README pour la carte du code.
 
 - Tâches : Linear, équipe Life, issue LIFE-211 (et ses sous-issues). Tiens-la à jour : PR, CI, déploiement, blocage.
-- Branche `feat/LIFE-211-…` et PR ; la CI (typecheck, tests) doit être verte. Un push sur `main` déploie.
+- Branche `feat/LIFE-211-…` et PR ; la CI (typecheck, tests) doit être verte.
+- **Déploiement : la session qui fusionne déploie elle-même**, juste après la fusion, avec `scripts/deploy.sh` depuis
+  `main` à jour (clé Cloudflare lue dans 1Password). La CI ne déploie pas : une session cloud ne peut pas poser les
+  secrets GitHub Actions (décision de Sylvain, 2026-12-01). Note le déploiement dans LIFE-211.
 - **Rien n'est envoyé aux locataires** tant que Sylvain n'a pas écrit la décision de mise en service : pas de mail,
   WhatsApp ni SMS, ni code qui en envoie à une autre adresse que la boîte immo de Sylvain.
 - **Qalimo en lecture seule** : aucune écriture, aucune résiliation, jusqu'à la bascule décidée par Sylvain.
