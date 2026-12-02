@@ -630,7 +630,7 @@ export const TOOLS: T[] = [
         account_uid: { type: "string" },
         iban_fin: { type: "string", description: "4 derniers chiffres de l'IBAN, jamais l'IBAN complet" },
         valide_jusqu_au: { type: "string" },
-        cycle_depuis: { type: ["string", "null"] },
+        cycle_depuis: { type: "string", description: "AAAA-MM-JJ ; vide : le cycle reste sur Qonto" },
       },
       required: ["bien", "banque", "account_uid"],
     },

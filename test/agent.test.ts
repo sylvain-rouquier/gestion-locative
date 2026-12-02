@@ -27,3 +27,9 @@ describe("accès des agents telos-os", () => {
     expect(outilsAgent("/agent/mcp/autre", TOOLS)).toBeNull();
   });
 });
+
+it("les schémas des outils n'utilisent que des types simples, que checkArgs sait vérifier", () => {
+  for (const t of TOOLS)
+    for (const [k, p] of Object.entries((t.inputSchema.properties ?? {}) as Record<string, { type?: unknown }>))
+      expect(p.type === undefined || typeof p.type === "string", `${t.name}.${k}`).toBe(true);
+});
