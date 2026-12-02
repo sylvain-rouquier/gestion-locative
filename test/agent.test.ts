@@ -22,6 +22,7 @@ describe("accès des agents telos-os", () => {
     expect(outilsAgent("/agent/mcp", TOOLS)).toHaveLength(TOOLS.length);
     const lecture = outilsAgent("/agent/mcp/lecture", TOOLS)!.map((t) => t.name);
     expect(lecture).toEqual(["baux_list", "bail_get", "compte", "document_lien", "gestion_resume"]);
+    expect(outilsAgent("/agent/mcp", TOOLS)!.map((t) => t.name)).toContain("bail_creer");
     expect(outilsAgent("/mcp", TOOLS)).toBeNull();
     expect(outilsAgent("/agent/mcp/autre", TOOLS)).toBeNull();
   });

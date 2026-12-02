@@ -100,6 +100,33 @@ export class Store {
     return res.map((r) => r.results[0]!.id);
   }
 
+  async chambres(bienId: string): Promise<number[]> {
+    const { results } = await this.db.prepare("SELECT numero FROM chambres WHERE bien_id = ? ORDER BY numero").bind(bienId).all<{ numero: number }>();
+    return results.map((r) => Number(r.numero));
+  }
+
+  /** Nouveau bail, avec l'appel du dépôt de garantie à la date d'entrée (comme Qalimo), en une seule transaction. */
+  async creerBail(b: Bail, now: string): Promise<void> {
+    const ins = this.db
+      .prepare(
+        `INSERT INTO baux (id, bien_id, chambre, statut, prenom, nom, naissance, email, telephone, debut, fin, duree_mois, signature, type, loyer_hc, charges,
+          type_charges, depot, jour_echeance, irl_trimestre, irl_valeur, garant, assurance, preavis, qalimo_tenant_id, notes, maj_le)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(b.id, b.bien_id, b.chambre, b.statut, b.prenom, b.nom, b.naissance, b.email, b.telephone, b.debut, b.fin, b.duree_mois, b.signature, b.type, b.loyer_hc, b.charges,
+        b.type_charges, b.depot, b.jour_echeance, b.irl_trimestre, b.irl_valeur, b.garant ? JSON.stringify(b.garant) : null, b.assurance ? JSON.stringify(b.assurance) : null,
+        Number(b.preavis), b.qalimo_tenant_id, JSON.stringify(b.notes), now);
+    const stmts = [ins];
+    if (b.depot > 0) {
+      stmts.push(
+        this.db
+          .prepare("INSERT INTO ecritures (bail_id, date, type, montant, libelle, periode, source, source_id, cree_le) VALUES (?, ?, 'appel_dg', ?, 'Dépôt de garantie', NULL, 'agent', NULL, ?)")
+          .bind(b.id, b.debut, -b.depot, now),
+      );
+    }
+    await this.db.batch(stmts);
+  }
+
   async majBail(id: string, champs: Record<string, unknown>, now: string): Promise<void> {
     const cols = Object.keys(champs);
     const sets = cols.map((c) => `${c} = ?`).join(", ");
