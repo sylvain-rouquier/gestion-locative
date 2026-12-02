@@ -2,7 +2,8 @@
 //
 // MODE TEST tant que Sylvain n'a pas écrit la décision de mise en service (LIFE-211) : tout part à la boîte immo
 // elle-même, jamais à un locataire. L'adresse du locataire n'apparaît que dans le sujet et le corps, pour vérifier.
-// Il n'y a volontairement aucun réglage pour l'envoi réel : il viendra par une PR, après la décision.
+// Seule exception, décidée par Sylvain le 2026-12-02 : la signature électronique (liens, codes, exemplaires signés)
+// part au vrai signataire par `envoyerSignature`. Rien d'autre ne l'utilise (avis, quittances, relances restent en test).
 export const BOITE_IMMO = "sylvain.rouquier.immo@gmail.com";
 
 export interface GmailEnv {
@@ -61,7 +62,16 @@ export function mime(o: { a: string; sujet: string; texte: string; pj?: { nom: s
 export async function envoyerTest(env: GmailEnv, o: { pour: string | null; sujet: string; texte: string; pj?: { nom: string; pdf: Uint8Array } }): Promise<string> {
   const sujet = `[TEST → ${o.pour ?? "Sylvain"}] ${o.sujet}`;
   const texte = `MODE TEST : ce mail aurait été envoyé à ${o.pour ?? "toi"}. Rien n'est parti au locataire.\n\n──────────\n\n${o.texte}`;
-  const raw = mime({ a: BOITE_IMMO, sujet, texte, pj: o.pj });
+  return envoyerBrut(env, mime({ a: BOITE_IMMO, sujet, texte, pj: o.pj }));
+}
+
+/** Signature électronique seulement (décision du 2026-12-02) : vers le signataire ; copie dans les envoyés de la boîte immo. */
+export async function envoyerSignature(env: GmailEnv, o: { pour: string; sujet: string; texte: string; pj?: { nom: string; pdf: Uint8Array } }): Promise<string> {
+  if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/.test(o.pour)) throw new Error(`adresse invalide : ${o.pour}`);
+  return envoyerBrut(env, mime({ a: o.pour, sujet: o.sujet, texte: o.texte, pj: o.pj }));
+}
+
+async function envoyerBrut(env: GmailEnv, raw: string): Promise<string> {
   const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     method: "POST",
     headers: { authorization: `Bearer ${await jeton(env)}`, "content-type": "application/json" },

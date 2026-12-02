@@ -37,6 +37,7 @@ export interface Demande {
   resultat_id: string | null;
   preuve_id: string | null;
   cree_le: string;
+  mode: "test" | "reel";
 }
 export interface Signataire {
   id: string;
@@ -61,7 +62,10 @@ export interface Contexte {
   coffre: D1Database;
   secret: string;
   origin: string;
+  /** Mode test : tout vers la boîte immo. */
   envoyer: Envoyeur;
+  /** Mode réel (demandes `mode = 'reel'`) : vers le signataire lui-même. Absent : refusé. */
+  envoyerReel?: Envoyeur;
   polices: PolicesTtf;
 }
 export interface Client {
@@ -98,7 +102,14 @@ export class Signatures {
   }
 
   /** Crée la demande et invite le premier signataire. Le document doit être un PDF du coffre. */
-  async creer(o: { fichier: Fichier; objet: string; signataires: { role: Role; nom: string; email: string }[] }, now: Date): Promise<{ demande: Demande; signataires: Signataire[] }> {
+  /** Envoyeur de la demande : réel seulement si la demande a été créée en mode réel. */
+  private envoi(d: Demande): Envoyeur {
+    if (d.mode !== "reel") return this.c.envoyer;
+    if (!this.c.envoyerReel) throw new SignatureError("BAD_ARG", "envoi réel non configuré");
+    return this.c.envoyerReel;
+  }
+
+  async creer(o: { fichier: Fichier; objet: string; signataires: { role: Role; nom: string; email: string }[]; mode?: "test" | "reel" }, now: Date): Promise<{ demande: Demande; signataires: Signataire[] }> {
     if (o.fichier.mime !== "application/pdf") throw new SignatureError("BAD_ARG", "seul un PDF se signe");
     if (!o.signataires.length) throw new SignatureError("BAD_ARG", "au moins un signataire");
     const roles = new Set<string>();
@@ -107,6 +118,8 @@ export class Signatures {
       if (roles.has(s.role)) throw new SignatureError("BAD_ARG", `deux signataires « ${s.role} »`);
       roles.add(s.role);
     }
+    const mode = o.mode ?? "test";
+    if (mode === "reel" && !this.c.envoyerReel) throw new SignatureError("BAD_ARG", "envoi réel non configuré");
     const iso = now.toISOString();
     const deja = (await this.db.prepare("SELECT id FROM signatures WHERE fichier_id = ? AND statut = 'en_cours'").bind(o.fichier.id).first<{ id: string }>())?.id;
     if (deja) throw new SignatureError("EN_COURS", `une demande est déjà en cours pour ce document (${deja}) : l'annuler d'abord`);
@@ -114,8 +127,8 @@ export class Signatures {
     const expire = new Date(now.getTime() + DEMANDE_VALIDITE_JOURS * 86_400_000).toISOString();
     const stmts = [
       this.db
-        .prepare("INSERT INTO signatures (id, fichier_id, bail_id, objet, sha256, statut, expire_le, cree_le, maj_le) VALUES (?, ?, ?, ?, ?, 'en_cours', ?, ?, ?)")
-        .bind(id, o.fichier.id, o.fichier.bail_id, o.objet, o.fichier.sha256, expire, iso, iso),
+        .prepare("INSERT INTO signatures (id, fichier_id, bail_id, objet, sha256, statut, expire_le, cree_le, maj_le, mode) VALUES (?, ?, ?, ?, ?, 'en_cours', ?, ?, ?, ?)")
+        .bind(id, o.fichier.id, o.fichier.bail_id, o.objet, o.fichier.sha256, expire, iso, iso, mode),
       ...o.signataires.map((s, i) =>
         this.db
           .prepare("INSERT INTO signataires (id, signature_id, ordre, role, nom, email, statut) VALUES (?, ?, ?, ?, ?, ?, 'en_attente')")
@@ -135,7 +148,7 @@ export class Signatures {
     const jeton = nouveauJeton();
     await this.db.prepare("UPDATE signataires SET jeton_hash = ?, statut = 'invite' WHERE id = ?").bind(await sha256Hex(jeton), s.id).run();
     const lien = `${this.c.origin}/signer/${jeton}`;
-    await this.c.envoyer({
+    await this.envoi(d)({
       pour: s.email,
       sujet: `Document à signer : ${d.objet}`,
       texte: [
@@ -196,7 +209,7 @@ export class Signatures {
       .prepare("UPDATE signataires SET code_hash = ?, code_expire = ?, code_essais = 0, codes_envoyes = codes_envoyes + 1, code_envoye_le = ? WHERE id = ?")
       .bind(await hashCode(this.c.secret, s.id, code), expire, now.toISOString(), s.id)
       .run();
-    await this.c.envoyer({
+    await this.envoi(d)({
       pour: s.email,
       sujet: `Ton code de signature : ${code}`,
       texte: `Ton code pour signer « ${d.objet} » : ${code}\n\nIl marche ${CODE_VALIDITE_MIN} minutes. Ne le donne à personne.`,
@@ -268,8 +281,7 @@ export class Signatures {
     ).fichier;
     await this.db.prepare("UPDATE signatures SET statut = 'signe', resultat_id = ?, preuve_id = ?, maj_le = ? WHERE id = ?").bind(resultat.id, preuveF.id, iso, d.id).run();
     for (const s of ss) {
-      await this.c
-        .envoyer({
+      await this.envoi(d)({
         pour: s.email,
         sujet: `Document signé : ${d.objet}`,
         texte: `Bonjour ${s.nom},\n\nLe document « ${d.objet} » est signé par tout le monde. Ton exemplaire est en pièce jointe, avec le dossier de preuve en dernière page.\n\nEmpreinte SHA-256 de ce PDF : ${shaScelle}\n\nSylvain`,
@@ -303,10 +315,10 @@ export class Signatures {
   }
 }
 
-/** Service branché sur le Worker : mails en MODE TEST (boîte immo seulement), polices des baux. */
+/** Service branché sur le Worker : mails de test vers la boîte immo, ou au vrai signataire pour une demande en mode réel. */
 export async function signaturesDe(env: { COFFRE: D1Database; DOC_LINK_SECRET?: string } & import("./services/gmail.js").GmailEnv, origin: string): Promise<Signatures> {
-  const { envoyerTest } = await import("./services/gmail.js");
+  const { envoyerTest, envoyerSignature } = await import("./services/gmail.js");
   const { POLICES } = await import("./polices.js");
   if (!env.DOC_LINK_SECRET) throw new Error("DOC_LINK_SECRET manquant");
-  return new Signatures({ coffre: env.COFFRE, secret: env.DOC_LINK_SECRET, origin, polices: POLICES, envoyer: (o) => envoyerTest(env, o) });
+  return new Signatures({ coffre: env.COFFRE, secret: env.DOC_LINK_SECRET, origin, polices: POLICES, envoyer: (o) => envoyerTest(env, o), envoyerReel: (o) => envoyerSignature(env, o) });
 }

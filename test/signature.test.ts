@@ -34,6 +34,27 @@ const jetonDe = (texte: string) => /\/signer\/([A-Za-z0-9_-]+)/.exec(texte)![1]!
 const codeDe = (sujet: string) => /(\d{6})/.exec(sujet)![1]!;
 
 describe("signature électronique maison", () => {
+  it("mode réel : liens et codes au vrai signataire ; mode test et anciennes demandes : boîte immo", async () => {
+    const { db, mails, fichier } = await monter();
+    const reels: { pour: string; sujet: string; texte: string }[] = [];
+    const sig = new Signatures({ coffre: db, secret: "s3cret", origin: "https://gl.test", polices: POLICES, envoyer: async (m) => (mails.push(m), "id"), envoyerReel: async (m) => (reels.push(m), "id") });
+    const t = new Date("2026-12-02T10:00:00Z");
+    const s2 = [{ role: "bailleur" as const, nom: "Sylvain ROUQUIER", email: "bailleur@test.fr" }, { role: "locataire" as const, nom: "Jean TESTEUR", email: "jean@test.fr" }];
+    const { demande } = await sig.creer({ fichier, objet: "Bail", signataires: s2, mode: "reel" }, t);
+    expect(demande.mode).toBe("reel");
+    await sig.envoyerCode(jetonDe(reels[0]!.texte), t, CL);
+    expect(reels.map((m) => m.pour)).toEqual(["bailleur@test.fr", "bailleur@test.fr"]);
+    expect(mails).toEqual([]);
+    await sig.annuler(demande.id, "essai", t);
+    const essai = await sig.creer({ fichier, objet: "Bail", signataires: s2 }, t);
+    expect(essai.demande.mode).toBe("test");
+    expect(mails).toHaveLength(1);
+    expect(reels).toHaveLength(2);
+    const sansReel = new Signatures({ coffre: db, secret: "s3cret", origin: "https://gl.test", polices: POLICES, envoyer: async () => "id" });
+    await sig.annuler(essai.demande.id, "essai", t);
+    await expect(sansReel.creer({ fichier, objet: "Bail", signataires: s2, mode: "reel" }, t)).rejects.toThrow(/non configuré/);
+  });
+
   it("bailleur puis locataire : code par mail, PDF scellé et preuve au coffre, exemplaires envoyés", async () => {
     const { mails, sig, fichier, coffre, pages } = await monter();
     let t = new Date("2026-12-02T10:00:00Z");
