@@ -11,6 +11,13 @@ database_name = "gestion-locative"
 database_id = "9effa8df-a0b1-43c2-b693-1f09477fe2a6"
 migrations_dir = "migrations"
 
+# Coffre des documents des locataires (LIFE-226) : pièces d'identité, baux, EDL, assurances, quittances. Base à part.
+[[d1_databases]]
+binding = "COFFRE"
+database_name = "gestion-locative-coffre"
+database_id = ""
+migrations_dir = "migrations-coffre"
+
 # Jetons OAuth (hachés) et clients enregistrés.
 [[kv_namespaces]]
 binding = "OAUTH_KV"
