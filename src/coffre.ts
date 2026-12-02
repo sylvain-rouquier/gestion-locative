@@ -26,6 +26,8 @@ export interface Fichier {
   source: SourceFichier;
   source_ref: string | null;
   note: string | null;
+  /** Données techniques (JSON) : zones de signature d'un bail généré, empreintes d'une preuve. */
+  meta: Record<string, unknown> | null;
   ajoute_le: string;
 }
 
@@ -40,6 +42,7 @@ export interface NouveauFichier {
   source: SourceFichier;
   source_ref?: string | null;
   note?: string | null;
+  meta?: Record<string, unknown> | null;
 }
 
 export class CoffreError extends Error {
@@ -98,6 +101,7 @@ const fichierDe = (r: Row): Fichier => ({
   source: r.source as SourceFichier,
   source_ref: (r.source_ref as string) ?? null,
   note: (r.note as string) ?? null,
+  meta: typeof r.meta === "string" && r.meta ? (JSON.parse(r.meta) as Record<string, unknown>) : null,
   ajoute_le: String(r.ajoute_le),
 });
 
@@ -129,16 +133,17 @@ export class Coffre {
       source: n.source,
       source_ref: n.source_ref ?? null,
       note: n.note ?? null,
+      meta: n.meta ?? null,
       ajoute_le: now.toISOString(),
     };
     // Fiche et morceaux dans un seul batch D1 (une transaction) : jamais de fiche sans tous ses morceaux.
     await this.db.batch([
       this.db
         .prepare(
-          `INSERT INTO fichiers (id, bail_id, bien_id, type, nom_fichier, mime, taille, sha256, morceaux, date_document, source, source_ref, note, ajoute_le)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO fichiers (id, bail_id, bien_id, type, nom_fichier, mime, taille, sha256, morceaux, date_document, source, source_ref, note, meta, ajoute_le)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(f.id, f.bail_id, f.bien_id, f.type, f.nom_fichier, f.mime, f.taille, f.sha256, f.morceaux, f.date_document, f.source, f.source_ref, f.note, f.ajoute_le),
+        .bind(f.id, f.bail_id, f.bien_id, f.type, f.nom_fichier, f.mime, f.taille, f.sha256, f.morceaux, f.date_document, f.source, f.source_ref, f.note, f.meta ? JSON.stringify(f.meta) : null, f.ajoute_le),
       ...parts.map((p, i) => this.db.prepare("INSERT INTO morceaux (fichier_id, n, data) VALUES (?, ?, ?)").bind(id, i, p)),
     ]);
     return { fichier: f, deja: false };

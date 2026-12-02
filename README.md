@@ -40,7 +40,7 @@ Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la dé
 
 `baux_list`, `bail_get`, `compte`, `bail_creer` (nouveau locataire, LIFE-216), `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
 `cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`, `fichiers_list` et
-`fichier_lien` (coffre).
+`fichier_lien` (coffre), `bail_generer`, `bien_fiche`, `bien_fiche_modifier` (bail généré).
 
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».
@@ -64,6 +64,23 @@ documents ne remplissent pas la base de gestion (500 Mo par base en offre gratui
   `source`, `source_ref`, `note`) ; côté telos-os, `./telos locatif deposer`.
 - Lecture : `fichiers_list`, `bail_get` (champ `fichiers`) et `fichier_lien`, lien signé de 7 jours vers `/fichiers/<id>`.
 - Rien n'est supprimé : pas de route ni d'outil de suppression.
+
+## Bail généré (LIFE-224)
+
+`bail_generer` produit le PDF du bail d'un locataire avec le texte du modèle Qalimo « Colocation - Bail individuel -
+Meublé », repris mot pour mot (`src/domain/bail-texte.ts`). Le test `test/bail-texte.test.ts` compare le texte généré,
+et celui extrait du PDF, à un vrai bail Qalimo (`test/qalimo/`, données personnelles remplacées) : un mot qui change
+fait échouer la CI. Variantes reprises d'autres baux Qalimo : forfait de charges, sans mention du dernier loyer, hors
+zone de loyer réglementé.
+
+- Données : fiche du bien et surfaces des chambres (`bien_fiche_modifier`), naissance du bailleur, et pour le
+  locataire `naissance_lieu`, `adresse_precedente`, `dernier_loyer`, `dernier_loyer_le`, `irl_trimestre`, `irl_valeur`
+  (`bail_creer` ou `bail_modifier`). Ce qui manque est listé, rien n'est inventé.
+- Mise en page : Liberation Serif comme Qalimo (`assets/fonts`, SIL OFL, réduite au latin), 5 pages.
+- Le PDF va au coffre (type `bail`, source `gestion`), une version de plus à chaque appel, avec l'emplacement des zones
+  de signature (`meta`) pour la signature maison (LIFE-225). Rien n'est envoyé.
+- Pas repris : le bail collectif (écarté par Sylvain le 2026-12-01), le bail nu et les clauses optionnelles de Qalimo
+  (animaux, honoraires, solidarité, sous-location, vétusté), jamais cochées dans nos baux.
 
 ## Développer
 

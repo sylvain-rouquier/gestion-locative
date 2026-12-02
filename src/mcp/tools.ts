@@ -8,6 +8,9 @@ import { EN_COURS, trouverBail } from "../domain/recherche.js";
 import { type Bail, type Ecriture, TYPES_ECRITURE, type TypeEcriture } from "../domain/types.js";
 import { type Env, Store } from "../store.js";
 import { Coffre, type Fichier, TYPES_FICHIER } from "../coffre.js";
+import { genererBail } from "../bail-genere.js";
+import type { FicheBien } from "../domain/bail-texte.js";
+import { POLICES } from "../polices.js";
 import { lienSigne } from "./liens.js";
 import { type Tool, ToolError } from "./protocol.js";
 
@@ -78,6 +81,10 @@ const MODIFIABLES: Record<string, (v: unknown) => unknown> = {
   garant: (v) => (v === null || typeof v === "object" ? v : bad("garant (objet)")),
   assurance: (v) => (v === null || typeof v === "object" ? v : bad("assurance (objet)")),
   preavis: (v) => (typeof v === "boolean" ? v : bad("preavis (booléen)")),
+  naissance_lieu: (v) => (v === null ? null : str(v) ?? bad("naissance_lieu")),
+  adresse_precedente: (v) => (v === null ? null : str(v) ?? bad("adresse_precedente")),
+  dernier_loyer: (v) => (v === null ? null : cents(v, "dernier_loyer")),
+  dernier_loyer_le: (v) => dateOuNull(v, "dernier_loyer_le"),
 };
 function bad(champ: string): never {
   throw new ToolError("BAD_ARG", `valeur invalide pour ${champ}`);
@@ -173,6 +180,12 @@ export const TOOLS: T[] = [
         garant: { type: "object", description: "{ type: visale|garantme|personne, contrat, visa, valable_jusqu_au, nom }" },
         assurance: { type: "object", description: "{ assureur, contrat, fin }" },
         qalimo_tenant_id: { type: "integer", description: "id du locataire dans Qalimo, tant que Qalimo tourne en parallèle" },
+        naissance_lieu: { type: "string", description: "pour le bail : « N'Djamena (Tchad) »" },
+        adresse_precedente: { type: "string", description: "pour le bail : domicile actuel du locataire" },
+        dernier_loyer: { type: "number", description: "pour le bail : loyer HC du précédent locataire (euros)" },
+        dernier_loyer_le: { type: "string", description: "AAAA-MM-JJ, date de son dernier versement" },
+        irl_trimestre: { type: "string", description: "« T3 2026 » : dernier IRL publié par l'INSEE à la signature" },
+        irl_valeur: { type: "number" },
       },
       required: ["bien", "chambre", "prenom", "nom", "debut", "loyer_hc", "charges", "depot"],
     },
@@ -207,6 +220,8 @@ export const TOOLS: T[] = [
         await store.baux(),
         await store.chambres(bien),
       );
+      for (const k of ["naissance_lieu", "adresse_precedente", "dernier_loyer", "dernier_loyer_le", "irl_trimestre", "irl_valeur"] as const)
+        if (a[k] !== undefined) (b as unknown as Record<string, unknown>)[k] = MODIFIABLES[k]!(a[k]);
       await store.creerBail(b, iso(ctx.now()));
       await store.journal("bail_creer", b.id, vueBail(b), iso(ctx.now()));
       return { bail: vueBail(b), depot_appele: b.depot / 100 };
@@ -332,6 +347,80 @@ export const TOOLS: T[] = [
     inputSchema: { type: "object", properties: { document_id: { type: "string" } }, required: ["document_id"] },
     readOnly: true,
     run: protege(async (a, ctx) => ({ lien: await lienSigne(ctx, String(a.document_id)) })),
+  },
+  {
+    name: "bail_generer",
+    title: "Générer le bail",
+    description:
+      "Produit le PDF du bail d'un locataire, texte repris mot pour mot du modèle Qalimo « Colocation - Bail individuel - Meublé », et le range dans le coffre (une nouvelle version à chaque appel, rien n'est remplacé ni envoyé). Liste ce qui manque si le bail est incomplet (lieu de naissance, adresse, IRL, fiche du bien, surface de la chambre…) : compléter avec bail_modifier ou bien_fiche_modifier.",
+    inputSchema: { type: "object", properties: { bail: { type: "string" } }, required: ["bail"] },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const { store, bail } = await charger(ctx, a.bail);
+      const r = await genererBail(ctx.env, bail, POLICES, ctx.now());
+      await store.journal("bail_generer", bail.id, { fichier_id: r.fichier.id, version: r.version, sha256: r.fichier.sha256 }, iso(ctx.now()));
+      return { ...vueFichier(r.fichier), pages: r.pages, version: r.version, sha256: r.fichier.sha256, lien: await lienSigne(ctx, r.fichier.id, "fichiers") };
+    }),
+  },
+  {
+    name: "bien_fiche",
+    title: "Fiche du bien (bail)",
+    description: "Ce que le bail dit du logement (surface, pièces, équipements, DPE, charges comprises, conditions spécifiques…), surfaces des chambres et naissance du bailleur.",
+    inputSchema: { type: "object", properties: { bien: { type: "string", enum: ["ancely", "causses", "amouroux"] } }, required: ["bien"] },
+    readOnly: true,
+    run: protege(async (a, ctx) => {
+      const store = new Store(ctx.env.DB);
+      const b = await store.bailleurComplet();
+      return { fiche: await store.fiche(String(a.bien)), surfaces: await store.surfaces(String(a.bien)), bailleur: { nom: b.nom, naissance: b.naissance, naissance_lieu: b.naissance_lieu } };
+    }),
+  },
+  {
+    name: "bien_fiche_modifier",
+    title: "Modifier la fiche du bien",
+    description:
+      "Met à jour la fiche d'un bien utilisée par le bail (`fiche` : champs à changer, fusionnés avec l'existant), la surface des chambres (`surfaces` : { \"5\": 14 }) et la naissance du bailleur (`bailleur` : { naissance, naissance_lieu }). Champs de la fiche : type_habitat, regime, periode_construction, surface_habitable, pieces_principales, autres_parties[], equipements[], chauffage, eau_chaude, tic, dpe, zone_reglementee, immeuble_privatif, immeuble_commun, logement_privatif, logement_commun, charges_detail[], conditions_specifiques[{titre, texte}], ville_signature.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bien: { type: "string", enum: ["ancely", "causses", "amouroux"] },
+        fiche: { type: "object" },
+        surfaces: { type: "object" },
+        bailleur: { type: "object" },
+      },
+      required: ["bien"],
+    },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const store = new Store(ctx.env.DB);
+      const bien = String(a.bien);
+      const fait: string[] = [];
+      if (a.fiche) {
+        if (typeof a.fiche !== "object") throw new ToolError("BAD_ARG", "fiche : objet attendu");
+        const avant = (await store.fiche(bien)) ?? ({} as FicheBien);
+        const apres = { ...avant, ...(a.fiche as Partial<FicheBien>) };
+        await store.majFiche(bien, apres);
+        await store.journal("bien_fiche_modifier", bien, { avant, apres }, iso(ctx.now()));
+        fait.push("fiche");
+      }
+      if (a.surfaces) {
+        const chambres = await store.chambres(bien);
+        for (const [n, m] of Object.entries(a.surfaces as Record<string, unknown>)) {
+          if (!chambres.includes(Number(n)) || typeof m !== "number" || m <= 0) throw new ToolError("BAD_ARG", `surface de la chambre ${n} invalide`);
+          await store.majSurface(bien, Number(n), m);
+        }
+        await store.journal("chambres_surfaces", bien, a.surfaces, iso(ctx.now()));
+        fait.push("surfaces");
+      }
+      if (a.bailleur) {
+        const bl = a.bailleur as { naissance?: unknown; naissance_lieu?: unknown };
+        const maj = { ...(bl.naissance !== undefined ? { naissance: dateOuNull(bl.naissance, "naissance") } : {}), ...(bl.naissance_lieu !== undefined ? { naissance_lieu: str(bl.naissance_lieu) ?? null } : {}) };
+        await store.majBailleur(maj);
+        await store.journal("bailleur_modifier", "bailleur", maj, iso(ctx.now()));
+        fait.push("bailleur");
+      }
+      if (!fait.length) throw new ToolError("BAD_ARG", "rien à modifier");
+      return { bien, modifie: fait };
+    }),
   },
   {
     name: "fichiers_list",

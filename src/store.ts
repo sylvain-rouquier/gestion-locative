@@ -1,5 +1,6 @@
 // Accès à D1 : lecture des baux et des comptes, écritures journalisées.
 import type { EnvoiFait } from "./domain/cycle.js";
+import type { BailleurComplet, FicheBien } from "./domain/bail-texte.js";
 import type { Assurance, Bail, Bailleur, Bien, Ecriture, Garant, Statut, TypeEcriture } from "./domain/types.js";
 
 export interface Env {
@@ -51,6 +52,10 @@ export function bailFromRow(r: Row): Bail {
     preavis: Boolean(r.preavis),
     qalimo_tenant_id: r.qalimo_tenant_id == null ? null : Number(r.qalimo_tenant_id),
     notes: json<string[]>(r.notes, []),
+    naissance_lieu: (r.naissance_lieu as string) ?? null,
+    adresse_precedente: (r.adresse_precedente as string) ?? null,
+    dernier_loyer: r.dernier_loyer == null ? null : Number(r.dernier_loyer),
+    dernier_loyer_le: (r.dernier_loyer_le as string) ?? null,
   };
 }
 
@@ -102,6 +107,37 @@ export class Store {
     return res.map((r) => r.results[0]!.id);
   }
 
+  /** Bailleur avec sa naissance (mention du bail). */
+  async bailleurComplet(): Promise<BailleurComplet> {
+    const r = await this.db.prepare("SELECT * FROM bailleur WHERE id = 1").first<BailleurComplet>();
+    if (!r) throw new Error("bailleur absent de la base");
+    return { ...r, naissance: r.naissance ?? null, naissance_lieu: r.naissance_lieu ?? null };
+  }
+
+  async majBailleur(champs: { naissance?: string | null; naissance_lieu?: string | null }): Promise<void> {
+    const cols = Object.keys(champs).filter((k) => k === "naissance" || k === "naissance_lieu");
+    if (!cols.length) return;
+    await this.db.prepare(`UPDATE bailleur SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = 1`).bind(...cols.map((c) => champs[c as keyof typeof champs] ?? null)).run();
+  }
+
+  async fiche(bienId: string): Promise<FicheBien | null> {
+    const r = await this.db.prepare("SELECT fiche FROM biens WHERE id = ?").bind(bienId).first<{ fiche: string | null }>();
+    return r?.fiche ? (JSON.parse(r.fiche) as FicheBien) : null;
+  }
+
+  async majFiche(bienId: string, fiche: FicheBien): Promise<void> {
+    await this.db.prepare("UPDATE biens SET fiche = ? WHERE id = ?").bind(JSON.stringify(fiche), bienId).run();
+  }
+
+  async surfaces(bienId: string): Promise<Record<number, number | null>> {
+    const { results } = await this.db.prepare("SELECT numero, surface FROM chambres WHERE bien_id = ? ORDER BY numero").bind(bienId).all<{ numero: number; surface: number | null }>();
+    return Object.fromEntries(results.map((r) => [Number(r.numero), r.surface == null ? null : Number(r.surface)]));
+  }
+
+  async majSurface(bienId: string, numero: number, surface: number): Promise<void> {
+    await this.db.prepare("UPDATE chambres SET surface = ? WHERE bien_id = ? AND numero = ?").bind(surface, bienId, numero).run();
+  }
+
   async chambres(bienId: string): Promise<number[]> {
     const { results } = await this.db.prepare("SELECT numero FROM chambres WHERE bien_id = ? ORDER BY numero").bind(bienId).all<{ numero: number }>();
     return results.map((r) => Number(r.numero));
@@ -112,12 +148,14 @@ export class Store {
     const ins = this.db
       .prepare(
         `INSERT INTO baux (id, bien_id, chambre, statut, prenom, nom, naissance, email, telephone, debut, fin, duree_mois, signature, type, loyer_hc, charges,
-          type_charges, depot, jour_echeance, irl_trimestre, irl_valeur, garant, assurance, preavis, qalimo_tenant_id, notes, maj_le)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          type_charges, depot, jour_echeance, irl_trimestre, irl_valeur, garant, assurance, preavis, qalimo_tenant_id, notes, maj_le,
+          naissance_lieu, adresse_precedente, dernier_loyer, dernier_loyer_le)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(b.id, b.bien_id, b.chambre, b.statut, b.prenom, b.nom, b.naissance, b.email, b.telephone, b.debut, b.fin, b.duree_mois, b.signature, b.type, b.loyer_hc, b.charges,
         b.type_charges, b.depot, b.jour_echeance, b.irl_trimestre, b.irl_valeur, b.garant ? JSON.stringify(b.garant) : null, b.assurance ? JSON.stringify(b.assurance) : null,
-        Number(b.preavis), b.qalimo_tenant_id, JSON.stringify(b.notes), now);
+        Number(b.preavis), b.qalimo_tenant_id, JSON.stringify(b.notes), now,
+        b.naissance_lieu ?? null, b.adresse_precedente ?? null, b.dernier_loyer ?? null, b.dernier_loyer_le ?? null);
     const stmts = [ins];
     if (b.depot > 0) {
       stmts.push(
