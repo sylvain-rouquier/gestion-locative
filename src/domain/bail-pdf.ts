@@ -77,8 +77,6 @@ export interface PolicesTtf {
   regular: Uint8Array | ArrayBuffer;
   bold: Uint8Array | ArrayBuffer;
   italic: Uint8Array | ArrayBuffer;
-  /** Écriture manuscrite (Dancing Script, SIL OFL) : nom des signataires sur le tampon de signature (LIFE-225). */
-  script?: Uint8Array | ArrayBuffer;
 }
 
 export async function bailPdf(blocs: Bloc[], meta: { titre: string; auteur: string }, ttf: PolicesTtf): Promise<BailPdf> {

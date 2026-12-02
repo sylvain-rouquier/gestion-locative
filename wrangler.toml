@@ -32,3 +32,10 @@ crons = ["30 5 * * *"]
 type = "Data"
 globs = ["**/*.ttf"]
 fallthrough = false
+
+# Page de signature (LIFE-232) : lecteur PDF et polices manuscrites servis en fichiers statiques sous /signer-assets/.
+[build]
+command = "node scripts/assets.mjs"
+
+[assets]
+directory = "./public"
