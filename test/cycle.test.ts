@@ -79,6 +79,14 @@ describe("rapprochement des virements (libellés réels de novembre 2026)", () =
     const ec = new Map([["eddy", [e("paiement", 55000, "2026-11-10", null, { id: 7 })]]]);
     expect(rapprocher(v("INST MONSIEUR CHEVALIER EDDY"), causses, ec)).toEqual({ statut: "deja_au_compte", bail_id: "eddy", ecriture_id: 7 });
   });
+  it("bascule Qonto → banque : le virement déjà inscrit depuis Qonto n'est pas doublé ; deux virements de la même source restent distincts", () => {
+    const parQonto = new Map([["eddy", [e("paiement", 55000, "2026-12-01", null, { id: 9, source: "qonto", source_id: "q-123" })]]]);
+    const vb = { id: "eb:R1", date: "2026-12-02", montant: 55000, libelle: "VIR INST MONSIEUR CHEVALIER EDDY" };
+    expect(rapprocher(vb, causses, parQonto)).toEqual({ statut: "deja_au_compte", bail_id: "eddy", ecriture_id: 9 });
+    expect(rapprocher({ ...vb, id: "q-456" }, causses, parQonto)).toEqual({ statut: "affecte", bail_id: "eddy" });
+    const parBanque = new Map([["eddy", [e("paiement", 55000, "2026-12-01", null, { id: 10, source: "banque", source_id: "eb:R0" })]]]);
+    expect(rapprocher(vb, causses, parBanque)).toEqual({ statut: "affecte", bail_id: "eddy" });
+  });
 });
 
 it("virement loyer + dépôt coupé en deux par Qalimo (Onik, 434,50 €) : pas de doublon", () => {
