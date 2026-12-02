@@ -16,7 +16,9 @@ describe("création d'un bail", () => {
   it("chambre encore occupée, chambre inconnue, doublon refusés", () => {
     expect(() => construireBail(base, [bail({ fin: "2027-08-31" })], [1, 2, 3, 4])).toThrow(/occupée jusqu.au 2027-08-31/);
     expect(construireBail(base, [bail()], [1, 2, 3, 4]).id).toBe("amouroux-ch2-2026-12-dupont-eluard");
-    expect(() => construireBail(base, [bail({ fin: "2026-12-15" })], [1, 2, 3, 4])).toThrow(/occupée/);
+    expect(() => construireBail(base, [bail({ fin: "2026-12-16" })], [1, 2, 3, 4])).toThrow(/occupée/);
+    // passage de relais le même jour : le sortant finit le jour où l'entrant commence
+    expect(construireBail(base, [bail({ fin: "2026-12-15", statut: "preavis" })], [1, 2, 3, 4]).debut).toBe("2026-12-15");
     expect(() => construireBail({ ...base, chambre: 9 }, [], [1, 2, 3, 4])).toThrow(/inconnue/);
     expect(() => construireBail(base, [bail({ id: "amouroux-ch2-2026-12-dupont-eluard", statut: "termine" })], [1, 2, 3, 4])).toThrow(/déjà créé/);
     expect(() => construireBail({ ...base, qalimo_tenant_id: 24747 }, [bail({ statut: "termine" })], [1, 2, 3, 4])).toThrow(/Qalimo/);
