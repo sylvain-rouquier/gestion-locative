@@ -97,6 +97,6 @@ export interface Ecriture {
   libelle: string | null;
   /** Mois couvert par un appel de loyer ou de charges (AAAA-MM) ; null pour les paiements. */
   periode: string | null;
-  source: "qalimo" | "agent" | "qonto";
+  source: "qalimo" | "agent" | "qonto" | "banque";
   source_id: string | null;
 }

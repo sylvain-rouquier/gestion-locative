@@ -4,7 +4,8 @@
 #   scripts/deploy.sh --seed <telos-os>   en plus : chargement initial des baux et des comptes (INSERT OR IGNORE)
 # Éléments 1Password : « Cloudflare » (credential, account_id), « google-oauth-app » (username, credential),
 #   « google-immo » (refresh_token : envoi des mails de test depuis la boîte immo), « qonto-lmnp-ancely|causses|amouroux »
-#   (username, credential : lecture des virements). Créés s'ils manquent dans « Telos-OS Ajouts » :
+#   (username, credential : lecture des virements), « Enable Banking APi » (application_id et fichier <id>.pem : lecture
+#   directe des comptes, LIFE-227). Créés s'ils manquent dans « Telos-OS Ajouts » :
 #   « Gestion locative MCP login » (phrase de connexion au MCP), « gestion-locative-doc-link-secret » (clé des liens PDF),
 #   « gestion-locative-agent-token » (jeton des agents telos-os : /agent/mcp, CLI et connecteur Telos).
 # Sans 1Password mais avec CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID dans l'environnement : migrations et Worker seulement.
@@ -80,6 +81,8 @@ if [ "$CI_MODE" = 0 ]; then
     id="${org%%:*}"; item="${org#*:}"
     export "Q_${id}=$(need "$item" username):$(need "$item" credential)"
   done
+  export EB_APP="$(need "Enable Banking APi" application_id)"
+  export EB_KEY="$(need "Enable Banking APi" "$EB_APP.pem")"
   python3 - "$TMP" <<'PY'
 import json, os, sys
 e = os.environ
@@ -87,6 +90,7 @@ json.dump({
     "LOGIN_PASSPHRASE": e["LOGIN"], "DOC_LINK_SECRET": e["LINK"], "AGENT_TOKEN": e["AGENT"],
     "GOOGLE_CLIENT_ID": e["GCID"], "GOOGLE_CLIENT_SECRET": e["GCS"], "GOOGLE_REFRESH_TOKEN_IMMO": e["RT_IMMO"],
     "QONTO_KEYS": json.dumps({k[2:]: v for k, v in e.items() if k.startswith("Q_")}),
+    "ENABLE_BANKING_APP_ID": e["EB_APP"].strip(), "ENABLE_BANKING_KEY": e["EB_KEY"],
 }, open(sys.argv[1], "w"))
 PY
   $WRANGLER secret bulk "$TMP" >/dev/null

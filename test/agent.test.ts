@@ -21,7 +21,7 @@ describe("accès des agents telos-os", () => {
   it("/agent/mcp sert tout, /agent/mcp/lecture seulement la lecture, rien ailleurs", () => {
     expect(outilsAgent("/agent/mcp", TOOLS)).toHaveLength(TOOLS.length);
     const lecture = outilsAgent("/agent/mcp/lecture", TOOLS)!.map((t) => t.name);
-    expect(lecture).toEqual(["baux_list", "bail_get", "compte", "document_lien", "signature_etat", "bien_fiche", "fichiers_list", "fichier_lien", "gestion_resume"]);
+    expect(lecture).toEqual(["baux_list", "bail_get", "compte", "document_lien", "signature_etat", "bien_fiche", "fichiers_list", "fichier_lien", "gestion_resume", "banque_etat"]);
     expect(outilsAgent("/agent/mcp", TOOLS)!.map((t) => t.name)).toContain("bail_creer");
     expect(outilsAgent("/mcp", TOOLS)).toBeNull();
     expect(outilsAgent("/agent/mcp/autre", TOOLS)).toBeNull();

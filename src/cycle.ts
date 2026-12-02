@@ -6,12 +6,25 @@ import { mailAlerteLoyer, mailAvis, mailQuittance, mailRelanceAssurance, mailRel
 import type { Bail, Ecriture } from "./domain/types.js";
 import { produireAvis, produireQuittance } from "./documents.js";
 import { BOITE_IMMO, envoyerTest } from "./services/gmail.js";
-import { creditsDepuis } from "./services/qonto.js";
-import { type Env, Store } from "./store.js";
+import { creditsBanque } from "./services/enablebanking.js";
+import { type Credit, creditsDepuis } from "./services/qonto.js";
+import { type CompteBancaire, type Env, Store } from "./store.js";
 
 const BIENS = ["ancely", "causses", "amouroux"] as const;
 /** Fenêtre de relecture des virements : un virement arrivé pendant une panne du cron est rattrapé. */
 const FENETRE_QONTO_JOURS = 20;
+
+/**
+ * D'où le cycle lit les virements d'un bien : la banque en direct (Enable Banking) dès que son compte est lié et que
+ * cycle_depuis est atteint, sinon Qonto. Jamais les deux pour le même bien, sinon un virement serait compté deux fois.
+ */
+export function sourceDuBien(compte: CompteBancaire | undefined, today: string, fenetreDebut: string): { source: "qonto"; depuis: string } | { source: "banque"; depuis: string; uid: string } {
+  if (compte?.cycle_depuis && compte.cycle_depuis <= today) return { source: "banque", depuis: compte.cycle_depuis > fenetreDebut ? compte.cycle_depuis : fenetreDebut, uid: compte.account_uid };
+  return { source: "qonto", depuis: fenetreDebut };
+}
+
+/** Source de l'écriture d'un virement : « banque » pour une opération lue par Enable Banking (id eb:…). */
+export const sourceEcriture = (virementId: string): "banque" | "qonto" => (virementId.startsWith("eb:") ? "banque" : "qonto");
 
 export interface Rapport {
   date: string;
@@ -28,10 +41,21 @@ export async function lancerCycle(env: Env, o: { today: string; now: string; ess
   const ecritures = new Map<string, Ecriture[]>();
   for (const b of baux) ecritures.set(b.id, await store.ecritures(b.id));
 
-  // 1. Virements entrants (lecture seule dans Qonto).
+  // 1. Virements entrants (lecture seule : Qonto, ou la banque en direct pour un compte lié).
+  const comptes = new Map((await store.comptesBancaires()).map((c) => [c.bien_id, c]));
   for (const bien of BIENS) {
+    const src = sourceDuBien(comptes.get(bien), o.today, ajouterJours(o.today, -FENETRE_QONTO_JOURS));
     try {
-      const credits = await creditsDepuis(env, bien, ajouterJours(o.today, -FENETRE_QONTO_JOURS));
+      let credits: Credit[];
+      if (src.source === "banque") {
+        try {
+          credits = await creditsBanque(env, src.uid, src.depuis);
+        } catch (e) {
+          if (!o.essai) await store.noterLectureCompte(bien, (e as Error).message, o.now);
+          throw e;
+        }
+        if (!o.essai) await store.noterLectureCompte(bien, null, o.now);
+      } else credits = await creditsDepuis(env, bien, src.depuis);
       const vus = await store.qontoVus(credits.map((c) => c.id));
       for (const c of credits.filter((c) => !vus.has(c.id))) {
         const r = rapprocher(c, baux.filter((b) => b.bien_id === bien), ecritures);
@@ -40,7 +64,7 @@ export async function lancerCycle(env: Env, o: { today: string; now: string; ess
         if (o.essai) continue;
         let ecritureId: number | null = r.statut === "deja_au_compte" ? (r.ecriture_id ?? null) : null;
         if (r.statut === "affecte") {
-          const e: Ecriture = { bail_id: r.bail_id, date: c.date, type: "paiement", montant: c.montant, libelle: c.libelle, periode: null, source: "qonto", source_id: c.id };
+          const e: Ecriture = { bail_id: r.bail_id, date: c.date, type: "paiement", montant: c.montant, libelle: c.libelle, periode: null, source: sourceEcriture(c.id), source_id: c.id };
           ecritureId = (await store.ajouterEcritures([e], o.now))[0] ?? null;
           ecritures.set(r.bail_id, await store.ecritures(r.bail_id));
           await store.journal("paiement_qonto", r.bail_id, { ecriture_id: ecritureId, ...e }, o.now);
@@ -48,7 +72,7 @@ export async function lancerCycle(env: Env, o: { today: string; now: string; ess
         await store.noterQonto({ id: c.id, bien_id: bien, date: c.date, montant: c.montant, libelle: c.libelle, statut: r.statut, bail_id: ligne.bail ?? null, ecriture_id: ecritureId, motif: ligne.motif ?? null }, o.now);
       }
     } catch (e) {
-      rapport.erreurs.push(`Qonto ${bien} : ${(e as Error).message}`);
+      rapport.erreurs.push(`${src.source === "banque" ? "Banque" : "Qonto"} ${bien} : ${(e as Error).message}`);
     }
   }
 

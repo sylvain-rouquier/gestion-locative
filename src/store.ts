@@ -19,6 +19,21 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REFRESH_TOKEN_IMMO?: string;
   QONTO_KEYS?: string;
+  /** Lecture directe des comptes par Enable Banking (LIFE-227). */
+  ENABLE_BANKING_APP_ID?: string;
+  ENABLE_BANKING_KEY?: string;
+}
+
+export interface CompteBancaire {
+  bien_id: string;
+  banque: string;
+  account_uid: string;
+  iban_fin: string | null;
+  valide_jusqu_au: string | null;
+  cycle_depuis: string | null;
+  derniere_lecture: string | null;
+  derniere_erreur: string | null;
+  maj_le: string;
 }
 
 type Row = Record<string, unknown>;
@@ -230,6 +245,29 @@ export class Store {
 
   async qontoVu(id: string) {
     return this.db.prepare("SELECT * FROM qonto_vus WHERE id = ?").bind(id).first<{ id: string; bien_id: string; date: string; montant: number; libelle: string; statut: string }>();
+  }
+
+  async comptesBancaires(): Promise<CompteBancaire[]> {
+    const { results } = await this.db.prepare("SELECT * FROM comptes_bancaires ORDER BY bien_id").all<CompteBancaire>();
+    return results;
+  }
+
+  async lierCompte(c: { bien_id: string; banque: string; account_uid: string; iban_fin: string | null; valide_jusqu_au: string | null; cycle_depuis: string | null }, now: string) {
+    await this.db
+      .prepare(
+        `INSERT INTO comptes_bancaires (bien_id, banque, account_uid, iban_fin, valide_jusqu_au, cycle_depuis, maj_le) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(bien_id) DO UPDATE SET banque = excluded.banque, account_uid = excluded.account_uid, iban_fin = excluded.iban_fin,
+           valide_jusqu_au = excluded.valide_jusqu_au, cycle_depuis = excluded.cycle_depuis, derniere_erreur = NULL, maj_le = excluded.maj_le`,
+      )
+      .bind(c.bien_id, c.banque, c.account_uid, c.iban_fin, c.valide_jusqu_au, c.cycle_depuis, now)
+      .run();
+  }
+
+  async noterLectureCompte(bienId: string, erreur: string | null, now: string) {
+    await this.db
+      .prepare(erreur ? "UPDATE comptes_bancaires SET derniere_erreur = ? WHERE bien_id = ?" : "UPDATE comptes_bancaires SET derniere_erreur = ?, derniere_lecture = ? WHERE bien_id = ?")
+      .bind(...(erreur ? [erreur, bienId] : [null, now, bienId]))
+      .run();
   }
 
   async journal(action: string, cible: string, details: unknown, now: string) {
