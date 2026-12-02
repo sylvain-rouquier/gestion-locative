@@ -1,0 +1,9 @@
+{
+  "name": "gestion-locative",
+  "displayName": "Gestion locative",
+  "version": "0.1.0",
+  "description": "La gestion locative des colocations de Sylvain Rouquier (Ancely, Causses, Amouroux), qui remplace Qalimo : baux, comptes des locataires, avis d'échéance et quittances, par le MCP du Worker gestion-locative, avec les skills pour s'en servir.",
+  "author": { "name": "Sylvain Rouquier" },
+  "homepage": "https://github.com/sylvain-rouquier/gestion-locative",
+  "keywords": ["gestion locative", "colocation", "lmnp", "quittance", "loyer"]
+}

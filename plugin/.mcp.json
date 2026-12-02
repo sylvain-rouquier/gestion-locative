@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gestion-locative": {
+      "type": "http",
+      "url": "https://gestion-locative.sylvainrouquier.workers.dev/mcp"
+    }
+  }
+}
