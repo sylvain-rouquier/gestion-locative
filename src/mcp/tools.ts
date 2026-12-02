@@ -1,7 +1,9 @@
 // Outils MCP de la gestion locative. Phase 2 : baux, comptes, avis d'échéance et quittances en PDF.
 // Rien n'est envoyé à personne ici : les PDF sont produits, rangés dans D1 et donnés par un lien signé.
 import { checkDate, checkMois, euros, MetierError, solde, soldeDepot } from "../domain/calcul.js";
-import { lancerCycle, resume } from "../cycle.js";
+import { lancerCycle, resume, sourceDuBien, sourceEcriture } from "../cycle.js";
+import { creditsBanque } from "../services/enablebanking.js";
+import { ajouterJours } from "../domain/cycle.js";
 import { type Document, produireAvis, produireQuittance } from "../documents.js";
 import { construireBail } from "../domain/bail.js";
 import { EN_COURS, trouverBail } from "../domain/recherche.js";
@@ -574,15 +576,82 @@ export const TOOLS: T[] = [
   {
     name: "gestion_resume",
     title: "Résumé de la gestion",
-    description: "Point pour le brief du matin : loyers en retard, virements Qonto que l'agent n'a pas su attribuer, derniers mails du cycle.",
+    description: "Point pour le brief du matin : loyers en retard, virements (Qonto ou banque) que l'agent n'a pas su attribuer, derniers mails du cycle.",
     inputSchema: { type: "object", properties: {} },
     readOnly: true,
     run: protege(async (_a, ctx) => resume(ctx.env, jour(ctx.now()))),
   },
   {
+    name: "banque_etat",
+    title: "Comptes bancaires lus",
+    description:
+      "D'où le cycle lit les virements de chaque coloc : Qonto, ou la banque en direct par Enable Banking (compte lié, date de bascule, fin de l'accord PSD2, dernière lecture ou erreur). Avec `essai_jours`, lit aussi les crédits des N derniers jours de chaque compte lié, sans rien inscrire.",
+    inputSchema: { type: "object", properties: { essai_jours: { type: "integer", minimum: 1, maximum: 90 } } },
+    readOnly: true,
+    run: protege(async (a, ctx) => {
+      const store = new Store(ctx.env.DB);
+      const today = jour(ctx.now());
+      const comptes = await store.comptesBancaires();
+      const parBien = new Map(comptes.map((c) => [c.bien_id, c]));
+      const out = [];
+      for (const bien of ["ancely", "causses", "amouroux"]) {
+        const c = parBien.get(bien);
+        const src = sourceDuBien(c, today, ajouterJours(today, -20));
+        const ligne: Record<string, unknown> = {
+          bien,
+          source: src.source,
+          compte: c ? { banque: c.banque, iban_fin: c.iban_fin, valide_jusqu_au: c.valide_jusqu_au, cycle_depuis: c.cycle_depuis, derniere_lecture: c.derniere_lecture, derniere_erreur: c.derniere_erreur } : null,
+        };
+        if (c?.valide_jusqu_au && c.valide_jusqu_au.slice(0, 10) <= ajouterJours(today, 30)) ligne.alerte = `accord PSD2 à renouveler avant le ${c.valide_jusqu_au.slice(0, 10)}`;
+        if (c && a.essai_jours) {
+          try {
+            const credits = await creditsBanque(ctx.env, c.account_uid, ajouterJours(today, -Number(a.essai_jours)));
+            ligne.essai = { credits: credits.length, total: euros(credits.reduce((s, x) => s + x.montant, 0)), derniers: credits.slice(-5).map((x) => ({ date: x.date, montant: x.montant / 100, libelle: x.libelle })) };
+          } catch (e) {
+            ligne.essai = { erreur: (e as Error).message };
+          }
+        }
+        out.push(ligne);
+      }
+      return { comptes: out };
+    }),
+  },
+  {
+    name: "banque_compte_lier",
+    title: "Lier le compte bancaire d'une coloc",
+    description:
+      "Relie une coloc à son compte lu par Enable Banking (account_uid donné par `./telos banque comptes` dans telos-os, accord PSD2 déjà donné dans la banque). `cycle_depuis` (AAAA-MM-JJ) : date à partir de laquelle le cycle lit ce compte au lieu de Qonto ; prendre le lendemain de la dernière lecture Qonto pour éviter un doublon. `cycle_depuis` vide : le compte est lié mais le cycle reste sur Qonto.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bien: { type: "string", enum: ["ancely", "causses", "amouroux"] },
+        banque: { type: "string" },
+        account_uid: { type: "string" },
+        iban_fin: { type: "string", description: "4 derniers chiffres de l'IBAN, jamais l'IBAN complet" },
+        valide_jusqu_au: { type: "string" },
+        cycle_depuis: { type: ["string", "null"] },
+      },
+      required: ["bien", "banque", "account_uid"],
+    },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const uid = String(a.account_uid).trim();
+      if (!/^[0-9a-f-]{16,64}$/i.test(uid)) throw new ToolError("BAD_ARG", "account_uid : identifiant Enable Banking attendu");
+      const ibanFin = a.iban_fin ? String(a.iban_fin).replace(/\s+/g, "") : null;
+      if (ibanFin && !/^\d{4}$/.test(ibanFin)) throw new ToolError("BAD_ARG", "iban_fin : les 4 derniers chiffres seulement");
+      const depuis = a.cycle_depuis ? String(a.cycle_depuis) : null;
+      if (depuis) checkDate(depuis);
+      const store = new Store(ctx.env.DB);
+      const c = { bien_id: String(a.bien), banque: String(a.banque), account_uid: uid, iban_fin: ibanFin, valide_jusqu_au: a.valide_jusqu_au ? String(a.valide_jusqu_au) : null, cycle_depuis: depuis };
+      await store.lierCompte(c, iso(ctx.now()));
+      await store.journal("banque_compte_lier", c.bien_id, { banque: c.banque, iban_fin: c.iban_fin, valide_jusqu_au: c.valide_jusqu_au, cycle_depuis: c.cycle_depuis }, iso(ctx.now()));
+      return { bien: c.bien_id, source: depuis ? `banque en direct à partir du ${depuis}` : "Qonto (compte lié, bascule non fixée)" };
+    }),
+  },
+  {
     name: "virement_affecter",
     title: "Attribuer un virement",
-    description: "Attribue à un locataire un virement Qonto que le cycle n'a pas su rattacher (liste dans gestion_resume) : l'inscrit en paiement à son compte.",
+    description: "Attribue à un locataire un virement (Qonto ou banque en direct) que le cycle n'a pas su rattacher (liste dans gestion_resume) : l'inscrit en paiement à son compte.",
     inputSchema: { type: "object", properties: { virement_id: { type: "string" }, bail: { type: "string" } }, required: ["virement_id", "bail"] },
     readOnly: false,
     run: protege(async (a, ctx) => {
@@ -591,7 +660,7 @@ export const TOOLS: T[] = [
       if (!v) throw new ToolError("INCONNU", "virement inconnu");
       if (v.statut !== "a_affecter") throw new ToolError("DEJA_TRAITE", `virement déjà traité (${v.statut})`);
       if (v.bien_id !== bail.bien_id) throw new ToolError("BAD_ARG", `virement reçu sur le compte de ${v.bien_id}, bail de ${bail.bien_id}`);
-      const e: Ecriture = { bail_id: bail.id, date: v.date, type: "paiement", montant: v.montant, libelle: v.libelle, periode: null, source: "qonto", source_id: v.id };
+      const e: Ecriture = { bail_id: bail.id, date: v.date, type: "paiement", montant: v.montant, libelle: v.libelle, periode: null, source: sourceEcriture(v.id), source_id: v.id };
       const [id] = await store.ajouterEcritures([e], iso(ctx.now()));
       await store.affecterQonto(v.id, bail.id, id!);
       await store.journal("virement_affecter", bail.id, { ecriture_id: id, ...e }, iso(ctx.now()));

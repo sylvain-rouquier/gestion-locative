@@ -28,7 +28,8 @@ Qalimo) : un appel est négatif, un paiement positif ; le dépôt de garantie es
 ## Cycle du matin (phase 3)
 
 Cron du Worker à 5h30 UTC, sans IA (`src/cycle.ts`, règles dans `src/domain/cycle.ts`) :
-1. virements entrants des trois comptes lus dans Qonto (lecture seule) et inscrits au compte du locataire reconnu dans
+1. virements entrants des trois comptes lus dans Qonto, ou directement à la banque pour un compte lié (LIFE-227,
+   ci-dessous), en lecture seule, et inscrits au compte du locataire reconnu dans
    le libellé ; sinon « à attribuer » (outil `virement_affecter`). Pas de doublon avec ce qui est déjà au compte ;
 2. avis du mois suivant à partir du 25, quittance dès qu'un mois est soldé, relance du loyer à J+11 (comme Qalimo),
    alerte à Sylvain à J+21, rappel d'attestation d'assurance toutes les 2 semaines.
@@ -41,7 +42,8 @@ Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la dé
 `baux_list`, `bail_get`, `compte`, `bail_creer` (nouveau locataire, LIFE-216), `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
 `cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`, `fichiers_list` et
 `fichier_lien` (coffre), `bail_generer`, `bien_fiche`, `bien_fiche_modifier` (bail généré), `signature_demander`,
-`signature_etat`, `signature_relancer`, `signature_annuler` (signature maison).
+`signature_etat`, `signature_relancer`, `signature_annuler` (signature maison), `banque_etat` et
+`banque_compte_lier` (comptes lus en direct).
 
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».
@@ -100,6 +102,17 @@ Signature électronique simple (eIDAS, art. 1367 du code civil), sans prestatair
    (rien n'est effacé).
 
 **MODE TEST** : liens, codes et exemplaires partent à la boîte immo (`[TEST → adresse]`), comme le cycle.
+
+## Comptes bancaires lus en direct (LIFE-227)
+
+Enable Banking (agrégateur PSD2, gratuit pour ses propres comptes, lecture seule ; `src/services/enablebanking.ts`) lit
+les opérations du compte de chaque coloc sans passer par Qonto. L'accord se donne dans la banque depuis telos-os
+(`./telos banque auth`, valable 180 jours) ; `banque_compte_lier` relie ensuite le compte (`account_uid`, 4 derniers
+chiffres de l'IBAN, fin de l'accord) à la coloc. Tant que `cycle_depuis` est vide, le cycle reste sur Qonto ; à partir
+de cette date il lit la banque et plus Qonto pour ce bien, jamais les deux (un virement compterait deux fois). Les
+écritures ainsi créées ont la source `banque` (id `eb:<référence>`). `banque_etat` montre la source de chaque coloc, la
+dernière lecture ou erreur, alerte 30 jours avant la fin d'un accord, et lit en essai les crédits des N derniers jours.
+Secrets du Worker : `ENABLE_BANKING_APP_ID`, `ENABLE_BANKING_KEY` (1Password « Enable Banking APi », `scripts/deploy.sh`).
 
 ## Développer
 
