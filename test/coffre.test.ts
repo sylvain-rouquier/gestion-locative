@@ -2,11 +2,15 @@
 // D1 est simulé par node:sqlite avec les vraies migrations du coffre.
 import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { Coffre, CoffreError, decouper, recoller, sha256Hex, TAILLE_MORCEAU, verifier } from "../src/coffre.js";
+import { Coffre, CoffreError, decouper, MORCEAUX_PAR_BATCH, recoller, sha256Hex, TAILLE_MORCEAU, verifier } from "../src/coffre.js";
 import { lienSigne, lienValide } from "../src/mcp/liens.js";
 import { fauxD1 } from "./faux-d1.js";
 
-const octets = (n: number, graine = 7) => Uint8Array.from({ length: n }, (_, i) => (i * graine + 13) % 251);
+const octets = (n: number, graine = 7) => {
+  const b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = (i * graine + 13) % 251;
+  return b;
+};
 const base = { bail_id: "b1", bien_id: "causses", type: "identite" as const, nom_fichier: "passeport.pdf", source: "drive" as const };
 
 describe("découpe", () => {
@@ -45,6 +49,21 @@ describe("Coffre", () => {
     expect((await coffre.lister({ bien_id: "causses" })).length).toBe(2);
     expect(await coffre.volume()).toEqual({ fichiers: 2, octets: TAILLE_MORCEAU + 110 });
     expect(await coffre.lire("inconnu")).toBeNull();
+  });
+
+  it("gros fichier : batchs de quelques morceaux, transit vidé, contenu identique", async () => {
+    const d1 = fauxD1();
+    const tailles: number[] = [];
+    const batch = d1.batch.bind(d1);
+    (d1 as unknown as { batch: typeof d1.batch }).batch = (async (s: D1PreparedStatement[]) => (tailles.push(s.length), batch(s))) as typeof d1.batch;
+    const coffre = new Coffre(d1);
+    const data = octets(TAILLE_MORCEAU * 9 + 3);
+    const { fichier } = await coffre.ajouter({ ...base, data }, new Date("2026-12-02T10:00:00Z"));
+    expect(fichier.morceaux).toBe(10);
+    expect(Math.max(...tailles)).toBeLessThanOrEqual(MORCEAUX_PAR_BATCH);
+    expect(await sha256Hex((await coffre.lire(fichier.id))!.data)).toBe(await sha256Hex(data));
+    const db = (d1 as unknown as { _db: DatabaseSync })._db;
+    expect(db.prepare("SELECT COUNT(*) AS n FROM morceaux_attente").get()).toEqual({ n: 0 });
   });
 
   it("signale un fichier abîmé au lieu de rendre un contenu faux", async () => {

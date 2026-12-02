@@ -11,6 +11,8 @@ export type SourceFichier = (typeof SOURCES_FICHIER)[number];
 
 export const TAILLE_MORCEAU = 1024 * 1024;
 export const TAILLE_MAX = 50 * 1024 * 1024;
+/** Morceaux écrits par batch D1 : au-delà de quelques Mo, un batch distant est refusé (constaté en prod le 2026-12-02). */
+export const MORCEAUX_PAR_BATCH = 4;
 
 export interface Fichier {
   id: string;
@@ -136,16 +138,30 @@ export class Coffre {
       meta: n.meta ?? null,
       ajoute_le: now.toISOString(),
     };
-    // Fiche et morceaux dans un seul batch D1 (une transaction) : jamais de fiche sans tous ses morceaux.
-    await this.db.batch([
-      this.db
-        .prepare(
-          `INSERT INTO fichiers (id, bail_id, bien_id, type, nom_fichier, mime, taille, sha256, morceaux, date_document, source, source_ref, note, meta, ajoute_le)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(f.id, f.bail_id, f.bien_id, f.type, f.nom_fichier, f.mime, f.taille, f.sha256, f.morceaux, f.date_document, f.source, f.source_ref, f.note, f.meta ? JSON.stringify(f.meta) : null, f.ajoute_le),
-      ...parts.map((p, i) => this.db.prepare("INSERT INTO morceaux (fichier_id, n, data) VALUES (?, ?, ?)").bind(id, i, p)),
-    ]);
+    const fiche = this.db
+      .prepare(
+        `INSERT INTO fichiers (id, bail_id, bien_id, type, nom_fichier, mime, taille, sha256, morceaux, date_document, source, source_ref, note, meta, ajoute_le)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(f.id, f.bail_id, f.bien_id, f.type, f.nom_fichier, f.mime, f.taille, f.sha256, f.morceaux, f.date_document, f.source, f.source_ref, f.note, f.meta ? JSON.stringify(f.meta) : null, f.ajoute_le);
+    if (parts.length <= MORCEAUX_PAR_BATCH) {
+      // Fiche et morceaux dans un seul batch D1 (une transaction) : jamais de fiche sans tous ses morceaux.
+      await this.db.batch([fiche, ...parts.map((p, i) => this.db.prepare("INSERT INTO morceaux (fichier_id, n, data) VALUES (?, ?, ?)").bind(id, i, p))]);
+    } else {
+      // Gros fichier : morceaux en transit par petits batchs, puis fiche + recopie + vidage du transit en un seul batch.
+      for (let i = 0; i < parts.length; i += MORCEAUX_PAR_BATCH) {
+        await this.db.batch(
+          parts.slice(i, i + MORCEAUX_PAR_BATCH).map((p, k) => this.db.prepare("INSERT INTO morceaux_attente (depot_id, n, data, ajoute_le) VALUES (?, ?, ?, ?)").bind(id, i + k, p, f.ajoute_le)),
+        );
+      }
+      await this.db.batch([
+        fiche,
+        this.db.prepare("INSERT INTO morceaux (fichier_id, n, data) SELECT depot_id, n, data FROM morceaux_attente WHERE depot_id = ? ORDER BY n").bind(id),
+        this.db.prepare("DELETE FROM morceaux_attente WHERE depot_id = ?").bind(id),
+      ]);
+      const { n } = (await this.db.prepare("SELECT COUNT(*) AS n FROM morceaux WHERE fichier_id = ?").bind(id).first<{ n: number }>())!;
+      if (n !== parts.length) throw new CoffreError("CORROMPU", `${id} : ${n} morceaux écrits sur ${parts.length}`);
+    }
     return { fichier: f, deja: false };
   }
 
