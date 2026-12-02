@@ -102,6 +102,36 @@ function couper(font: PDFFont, s: string, size: number, largeur: number): string
   return out;
 }
 
+/** Tampon de signature dans la zone du document (points PDF, origine en bas à gauche). */
+function tampon(
+  page: PDFPage,
+  z: ZoneSignature,
+  o: { s: SignataireSigne; demande_id: string; reg: PDFFont; bold: PDFFont; script: PDFFont; img: import("pdf-lib").PDFImage; bleu: ReturnType<typeof rgb> },
+) {
+  const { s, reg, bold, script, img, bleu } = o;
+  const x = z.x;
+  const y = z.y;
+  const l = z.largeur;
+  const h = z.hauteur;
+  const r = 6;
+  // Cadre arrondi, liseré bleu à gauche plus épais.
+  const chemin = `M ${r} 0 H ${l - r} Q ${l} 0 ${l} ${r} V ${h - r} Q ${l} ${h} ${l - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`;
+  page.drawSvgPath(chemin, { x, y: y + h, borderColor: bleu, borderWidth: 0.7, borderOpacity: 0.85 });
+  page.drawRectangle({ x: x + 0.35, y: y + 6, width: 2.2, height: h - 12, color: bleu });
+  page.drawText("Signé électroniquement par", { x: x + 8, y: y + h - 10, size: 6, font: bold, color: bleu });
+  // Signature : au centre, entre l'en-tête et le nom.
+  const haut = y + h - 14;
+  const bas = y + 30;
+  const k = Math.min((l - 16) / img.width, (haut - bas) / img.height, 1);
+  page.drawImage(img, { x: x + 8, y: bas + (haut - bas - img.height * k) / 2, width: img.width * k, height: img.height * k });
+  // Trait, nom en écriture manuscrite, date et identifiant.
+  page.drawLine({ start: { x: x + 8, y: y + 28 }, end: { x: x + l - 8, y: y + 28 }, thickness: 0.4, color: rgb(0.7, 0.7, 0.7) });
+  let taille = 11;
+  while (taille > 7 && script.widthOfTextAtSize(s.nom, taille) > l - 16) taille -= 0.5;
+  page.drawText(s.nom, { x: x + 8, y: y + 15.5, size: taille, font: script, color: rgb(0.1, 0.1, 0.12) });
+  page.drawText(`${horodatage(s.signe_le).replace(" (heure de Paris)", "")} · ID ${o.demande_id}`, { x: x + 8, y: y + 6, size: 5.6, font: reg, color: rgb(0.4, 0.4, 0.4) });
+}
+
 /**
  * PDF signé : signatures dans leurs zones, mention en pied de chaque page, puis le dossier de preuve en annexe.
  * L'original n'est pas modifié ailleurs : son empreinte figure dans la mention et dans le dossier.
@@ -126,16 +156,15 @@ export async function scellerPdf(
   const ital = await doc.embedFont(ttf.italic, { subset: true });
   const pages = doc.getPages();
 
+  // Tampon de chaque signataire, comme les outils du marché : cadre à liseré, « Signé électroniquement par »,
+  // signature (dessinée ou écrite), nom en écriture manuscrite, date et identifiant de la demande.
+  const script = ttf.script ? await doc.embedFont(ttf.script, { subset: true }) : ital;
+  const BLEU = rgb(0.16, 0.25, 0.47);
   for (const s of o.signataires) {
     const z = o.zones[s.role];
     if (!z) continue;
     const page = pages[z.page] ?? pages[pages.length - 1]!;
-    const img = await doc.embedPng(s.image);
-    const hMax = z.hauteur - 26;
-    const k = Math.min(z.largeur / img.width, hMax / img.height, 1);
-    page.drawImage(img, { x: z.x, y: z.y + 26, width: img.width * k, height: img.height * k });
-    ecrire(page, ital, `Signé électroniquement par ${s.nom}`, z.x, z.y + 15, 6.4);
-    ecrire(page, ital, `le ${horodatage(s.signe_le)}`, z.x, z.y + 7, 6.4);
+    tampon(page, z, { s, demande_id: o.demande_id, reg, bold, script, img: await doc.embedPng(s.image), bleu: BLEU });
   }
 
   const mention = `Signé électroniquement (demande ${o.demande_id}) · SHA-256 de l'original : ${o.sha256_original}`;

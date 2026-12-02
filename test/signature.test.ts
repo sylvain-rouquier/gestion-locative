@@ -1,5 +1,5 @@
 // Signature électronique maison (LIFE-225) : parcours complet sur un vrai bail généré, D1 simulé, mails capturés.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { Coffre } from "../src/coffre.js";
@@ -12,7 +12,7 @@ import { fauxD1 } from "./faux-d1.js";
 import { bail } from "./fixtures.js";
 
 const lire = (s: string) => new Uint8Array(readFileSync(`assets/fonts/LiberationSerif-${s}.ttf`));
-const POLICES = { regular: lire("Regular"), bold: lire("Bold"), italic: lire("Italic") };
+const POLICES = { regular: lire("Regular"), bold: lire("Bold"), italic: lire("Italic"), script: new Uint8Array(readFileSync("assets/fonts/DancingScript-SemiBold.ttf")) };
 const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAV0lEQVR4nO3UMQoAIAxD0d7/0iodtZIhQzLERfAtH4RUnbM+x8HkAcjmR5O4MdAq7ka3uL7VAchKHYDs+WanuH5TByDLzLCWmWEtM8OaPABZZoa1zAxrGyxDrd+SaQvfAAAAAElFTkSuQmCC"), (c) => c.charCodeAt(0));
 const CL = { ip: "203.0.113.7", ua: "Mozilla/5.0 (test)" };
 
@@ -84,6 +84,7 @@ describe("signature électronique maison", () => {
     expect(d.statut).toBe("signe");
     const signe = (await coffre.lire(d.resultat_id!))!;
     expect(signe.fichier).toMatchObject({ type: "bail_signe", source: "signature", nom_fichier: "Bail_Jean_TESTEUR_signe.pdf" });
+    if (process.env.APERCU) writeFileSync(process.env.APERCU, signe.data);
     const pdf = await PDFDocument.load(signe.data);
     expect(pdf.getPageCount()).toBeGreaterThan(pages); // dossier de preuve ajouté
     const preuve = (await coffre.lire(d.preuve_id!))!;
