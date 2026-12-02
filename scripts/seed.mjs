@@ -30,7 +30,7 @@ const out = [];
 const b = reg.bailleur;
 out.push(ins("bailleur", { id: 1, nom: b.nom, ...adresse(b.adresse), email: b.email ?? null }));
 for (const [id, bien] of Object.entries(reg.biens)) {
-  out.push(ins("biens", { id, nom: bien.nom, ...adresse(bien.adresse), iban: ibans[id] ?? null, beneficiaire: "Rouquier" }));
+  out.push(ins("biens", { id, nom: bien.nom, ...adresse(bien.adresse), iban: ibans[id] ?? null, beneficiaire: "Sylvain ROUQUIER" }));
   for (const [n, pid] of Object.entries(bien.chambres)) out.push(ins("chambres", { bien_id: id, numero: Number(n), qalimo_property_id: pid }));
 }
 
