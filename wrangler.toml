@@ -26,3 +26,9 @@ id = "86aa96f5fd7246b098a23e946eccce29"
 # Cycle du matin (LIFE-211, phase 3) : 05:30 UTC, soit 6h30 ou 7h30 à Toulouse. MODE TEST : mails à la boîte immo.
 [triggers]
 crons = ["30 5 * * *"]
+
+# Polices des baux (Liberation Serif, SIL OFL) importées comme données binaires (LIFE-224).
+[[rules]]
+type = "Data"
+globs = ["**/*.ttf"]
+fallthrough = false

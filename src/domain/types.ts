@@ -61,6 +61,11 @@ export interface Bail {
   preavis: boolean;
   qalimo_tenant_id: number | null;
   notes: string[];
+  // Pour le bail généré (LIFE-224)
+  naissance_lieu?: string | null;
+  adresse_precedente?: string | null;
+  dernier_loyer?: number | null; // centimes : loyer HC du précédent locataire (art. 3-8°)
+  dernier_loyer_le?: string | null;
 }
 
 /**
