@@ -36,11 +36,15 @@ Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la dé
 
 ## Outils MCP
 
-`baux_list`, `bail_get`, `compte`, `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
+`baux_list`, `bail_get`, `compte`, `bail_creer` (nouveau locataire, LIFE-216), `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
 `cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`.
 
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».
+
+Agents de telos-os (LIFE-216, `src/agent.ts`) : même MCP sans OAuth, avec `Authorization: Bearer <jeton>` (élément
+1Password « gestion-locative-agent-token », secret `AGENT_TOKEN`). `/agent/mcp` sert tous les outils (CLI
+`./telos locatif`), `/agent/mcp/lecture` seulement les outils en lecture (connecteur Telos).
 
 ## Développer
 

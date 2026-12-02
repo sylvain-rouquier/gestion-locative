@@ -3,6 +3,7 @@
 import { checkDate, checkMois, euros, MetierError, solde, soldeDepot } from "../domain/calcul.js";
 import { lancerCycle, resume } from "../cycle.js";
 import { type Document, produireAvis, produireQuittance } from "../documents.js";
+import { construireBail } from "../domain/bail.js";
 import { EN_COURS, trouverBail } from "../domain/recherche.js";
 import { type Bail, type Ecriture, TYPES_ECRITURE, type TypeEcriture } from "../domain/types.js";
 import { type Env, Store } from "../store.js";
@@ -138,6 +139,73 @@ export const TOOLS: T[] = [
       const { store, bail } = await charger(ctx, a.bail);
       const ec = await store.ecritures(bail.id);
       return { bail: bail.id, locataire: `${bail.prenom} ${bail.nom}`, solde: solde(ec) / 100, depot_detenu: soldeDepot(ec) / 100, ecritures: ec.map(vueEcriture) };
+    }),
+  },
+  {
+    name: "bail_creer",
+    title: "Nouveau bail",
+    description:
+      "Crée le bail d'un nouveau locataire (montants en euros) et inscrit l'appel du dépôt de garantie à la date d'entrée. Par défaut : meublé, 12 mois, charges en provision, échéance le 5. Refuse une chambre encore occupée à cette date (corrige d'abord le bail sortant avec bail_modifier). Le cycle fera ensuite l'avis du premier mois (prorata) à partir du 25.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bien: { type: "string", enum: ["ancely", "causses", "amouroux"] },
+        chambre: { type: "integer" },
+        prenom: { type: "string" },
+        nom: { type: "string" },
+        debut: { type: "string", description: "AAAA-MM-JJ, date d'entrée" },
+        fin: { type: "string", description: "AAAA-MM-JJ, défaut : début + durée − 1 jour" },
+        duree_mois: { type: "integer", description: "défaut 12" },
+        type: { type: "string", enum: ["meuble", "nu"] },
+        loyer_hc: { type: "number", description: "euros" },
+        charges: { type: "number", description: "euros" },
+        type_charges: { type: "string", enum: ["provision", "forfait"] },
+        depot: { type: "number", description: "euros" },
+        jour_echeance: { type: "integer", description: "1 à 28, défaut 5" },
+        email: { type: "string" },
+        telephone: { type: "string" },
+        naissance: { type: "string", description: "AAAA-MM-JJ" },
+        signature: { type: "string", description: "AAAA-MM-JJ" },
+        garant: { type: "object", description: "{ type: visale|garantme|personne, contrat, visa, valable_jusqu_au, nom }" },
+        assurance: { type: "object", description: "{ assureur, contrat, fin }" },
+        qalimo_tenant_id: { type: "integer", description: "id du locataire dans Qalimo, tant que Qalimo tourne en parallèle" },
+      },
+      required: ["bien", "chambre", "prenom", "nom", "debut", "loyer_hc", "charges", "depot"],
+    },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const store = new Store(ctx.env.DB);
+      for (const d of ["naissance", "signature"]) if (a[d] !== undefined) dateOuNull(a[d], d);
+      const bien = String(a.bien);
+      const b = construireBail(
+        {
+          bien,
+          chambre: Number(a.chambre),
+          prenom: String(a.prenom),
+          nom: String(a.nom),
+          debut: String(a.debut),
+          fin: str(a.fin),
+          duree_mois: a.duree_mois as number | undefined,
+          type: a.type as Bail["type"] | undefined,
+          loyer_hc: cents(a.loyer_hc, "loyer_hc"),
+          charges: cents(a.charges, "charges"),
+          type_charges: a.type_charges as Bail["type_charges"] | undefined,
+          depot: cents(a.depot, "depot"),
+          jour_echeance: a.jour_echeance as number | undefined,
+          email: str(a.email) ?? null,
+          telephone: str(a.telephone) ?? null,
+          naissance: str(a.naissance) ?? null,
+          signature: str(a.signature) ?? null,
+          garant: (a.garant as Bail["garant"]) ?? null,
+          assurance: (a.assurance as Bail["assurance"]) ?? null,
+          qalimo_tenant_id: (a.qalimo_tenant_id as number | undefined) ?? null,
+        },
+        await store.baux(),
+        await store.chambres(bien),
+      );
+      await store.creerBail(b, iso(ctx.now()));
+      await store.journal("bail_creer", b.id, vueBail(b), iso(ctx.now()));
+      return { bail: vueBail(b), depot_appele: b.depot / 100 };
     }),
   },
   {

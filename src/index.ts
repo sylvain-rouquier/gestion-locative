@@ -2,6 +2,7 @@
 // clients, un seul utilisateur, Sylvain, qui se connecte avec la phrase secrète 1Password « Gestion locative MCP login »),
 // et liens signés vers les PDF. README.md.
 import OAuthProvider, { AuthorizationError, CimdFetchError, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
+import { agentAutorise, outilsAgent, sameSecret } from "./agent.js";
 import { lancerCycle } from "./cycle.js";
 import { lienValide } from "./mcp/liens.js";
 import { handleMcpHttp } from "./mcp/protocol.js";
@@ -12,14 +13,6 @@ const SCOPES = ["gestion"];
 const MAX_FAILURES = 5;
 
 const esc = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-async function sameSecret(a: string, b: string): Promise<boolean> {
-  const h = async (x: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x)));
-  const [x, y] = await Promise.all([h(a), h(b)]);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
-  return diff === 0 && a.length > 0;
-}
 
 function page(d: ConsentDescription, handle: string, error?: string): string {
   return `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -116,10 +109,20 @@ const mcpHandler = {
   fetch: (request: Request, env: Env) => handleMcpHttp(request, TOOLS, { env, origin: new URL(request.url).origin, now: () => new Date() }, INSTRUCTIONS),
 };
 
+/** MCP des agents telos-os (src/agent.ts) : jeton porteur fixe au lieu d'OAuth. */
+async function agentRoute(request: Request, env: Env, outils: typeof TOOLS): Promise<Response> {
+  if (!(await agentAutorise(request, env.AGENT_TOKEN))) {
+    return Response.json({ error: "unauthorized" }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+  }
+  return handleMcpHttp(request, outils, { env, origin: new URL(request.url).origin, now: () => new Date() }, INSTRUCTIONS);
+}
+
 const defaultHandler = {
   fetch: (request: Request, env: Env) => {
     const url = new URL(request.url);
     if (url.pathname === "/authorize") return authorize(request, env);
+    const outils = outilsAgent(url.pathname, TOOLS);
+    if (outils) return agentRoute(request, env, outils);
     if (url.pathname.startsWith("/docs/") && request.method === "GET") return docRoute(url, env);
     if (url.pathname === "/") return new Response("Gestion locative — point d'accès MCP : /mcp\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
     return new Response("not found", { status: 404 });
