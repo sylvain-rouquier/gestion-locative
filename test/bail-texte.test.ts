@@ -2,35 +2,11 @@
 // Référence : test/qalimo/bail-individuel-meuble-ancely.txt, un vrai bail Qalimo (données personnelles remplacées).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type FicheBien, texteBail, texteBrut, verifierDonnees } from "../src/domain/bail-texte.js";
+import { texteBail, texteBrut, verifierDonnees } from "../src/domain/bail-texte.js";
+import { FICHE_ANCELY } from "./fiche-ancely.js";
 import type { Bien } from "../src/domain/types.js";
 import { bail } from "./fixtures.js";
 
-export const FICHE_ANCELY: FicheBien = {
-  type_habitat: "habitation",
-  regime: "copropriete",
-  periode_construction: "entre 1949 et 1974",
-  surface_habitable: 95,
-  pieces_principales: 6,
-  autres_parties: ["Salon avec cuisine", "WC", "Chambre 2", "Chambre 3", "Chambre 4", "Chambre 5", "Salle de bain 2", "Salle de bain 1", "Chambre 1"],
-  equipements: ["cuisine équipée", "cuisine aménagée", "TV", "Lave Vaisselle", "Lave linge séchant", "Four"],
-  chauffage: "individuel",
-  eau_chaude: "individuel",
-  tic: "Fibre",
-  dpe: "D",
-  zone_reglementee: true,
-  immeuble_privatif: "",
-  immeuble_commun: "",
-  logement_privatif: "Chambre",
-  logement_commun: "Salon, Cuisine, Salle de bain, Toilettes",
-  charges_detail: ["Eau froide", "Electricité", "Internet (Fibre)", "Charges de copropriété"],
-  conditions_specifiques: [
-    { titre: "Ménage", texte: "Le ménage de tout l'appartement doit être fait à la sortie du locataire (cuisine, salon, salles de bains et chambre du locataire), à l'exception des autres parties privatives (chambres des autres colocataires). Il est important de faire le ménage régulièrement, chaque semaine, à tour de rôle entre colocataires. En cas de non-respect du ménage, l'intervention d'une femme de ménage pourra être facturée aux différents locataires." },
-    { titre: "Literie", texte: "Lors du départ du locataire, l'alèse, la couette et les oreillers doivent être nettoyés au pressing, sur présentation du ticket de caisse. À défaut, le locataire devra racheter une couette et des oreillers équivalents neufs." },
-    { titre: "Joints", texte: "Le remplacement des joints de la douche et de l'évier de la salle de bains est à la charge des locataires s'ils ont été détériorés ou s'ils sont dans un état moins bon que celui constaté lors de l'état des lieux d'entrée." },
-  ],
-  ville_signature: "Toulouse",
-};
 
 const bailleur = { nom: "Sylvain ROUQUIER", adresse: "25 Rue de l'Aqueduc", code_postal: "31500", ville: "Toulouse", email: null, naissance: "1990-01-01", naissance_lieu: "Toulouse" };
 const bien: Bien = { id: "ancely", nom: "15 Ancely", adresse: "15 Allée d'Ancely", code_postal: "31300", ville: "Toulouse", iban: "FR76 0000 0000 0000 0000 0000 000", beneficiaire: "Sylvain ROUQUIER" };

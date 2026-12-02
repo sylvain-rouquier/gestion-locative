@@ -40,7 +40,8 @@ Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la dé
 
 `baux_list`, `bail_get`, `compte`, `bail_creer` (nouveau locataire, LIFE-216), `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
 `cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`, `fichiers_list` et
-`fichier_lien` (coffre), `bail_generer`, `bien_fiche`, `bien_fiche_modifier` (bail généré).
+`fichier_lien` (coffre), `bail_generer`, `bien_fiche`, `bien_fiche_modifier` (bail généré), `signature_demander`,
+`signature_etat`, `signature_relancer`, `signature_annuler` (signature maison).
 
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».
@@ -81,6 +82,24 @@ zone de loyer réglementé.
   de signature (`meta`) pour la signature maison (LIFE-225). Rien n'est envoyé.
 - Pas repris : le bail collectif (écarté par Sylvain le 2026-12-01), le bail nu et les clauses optionnelles de Qalimo
   (animaux, honoraires, solidarité, sous-location, vétusté), jamais cochées dans nos baux.
+
+## Signature électronique maison (LIFE-225)
+
+Signature électronique simple (eIDAS, art. 1367 du code civil), sans prestataire : `src/signature.ts`,
+`src/signature-web.ts`, `src/domain/signature.ts`, tables dans la base du coffre (`migrations-coffre/0003`).
+
+1. `signature_demander` (par défaut le dernier bail généré, bailleur puis locataire) : chaque signataire reçoit à son
+   tour un lien personnel `/signer/<jeton>` (seule l'empreinte du jeton est gardée ; un nouveau lien remplace l'ancien).
+2. Sur la page : lecture du PDF, code à 6 chiffres reçu par mail (10 minutes, 5 essais, 6 codes au plus, un par
+   minute), signature dessinée, case de consentement.
+3. À chaque étape, l'empreinte SHA-256 du document est revérifiée. Quand tout le monde a signé : PDF scellé
+   (signatures dans les zones du bail, mention et empreinte en pied de page, dossier de preuve en annexe : signataires,
+   horodatages, IP, navigateurs, journal) et certificat séparé avec l'empreinte du PDF scellé, rangés au coffre
+   (`bail_signe`, `preuve_signature`) et envoyés à chacun.
+4. `signature_etat` suit une demande ; `signature_relancer` renvoie un lien ; `signature_annuler` ferme une demande
+   (rien n'est effacé).
+
+**MODE TEST** : liens, codes et exemplaires partent à la boîte immo (`[TEST → adresse]`), comme le cycle.
 
 ## Développer
 

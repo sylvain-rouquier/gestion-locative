@@ -7,6 +7,8 @@ import { Coffre, CoffreError, type TypeFichier, type SourceFichier } from "./cof
 import { lancerCycle } from "./cycle.js";
 import { trouverBail } from "./domain/recherche.js";
 import { MetierError } from "./domain/calcul.js";
+import { signaturesDe } from "./signature.js";
+import { signatureRoute } from "./signature-web.js";
 import { Store } from "./store.js";
 import { lienValide } from "./mcp/liens.js";
 import { handleMcpHttp } from "./mcp/protocol.js";
@@ -185,6 +187,7 @@ const defaultHandler = {
     if (url.pathname.startsWith("/docs/") && request.method === "GET") return docRoute(url, env);
     if (url.pathname.startsWith("/fichiers/") && request.method === "GET") return fichierRoute(url, env);
     if (url.pathname === "/agent/fichiers") return depotRoute(request, env);
+    if (url.pathname.startsWith("/signer/")) return signaturesDe(env, url.origin).then((sig) => signatureRoute(request, url, sig));
     if (url.pathname === "/") return new Response("Gestion locative — point d'accès MCP : /mcp\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
     return new Response("not found", { status: 404 });
   },

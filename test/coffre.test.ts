@@ -1,34 +1,10 @@
 // Coffre des documents (LIFE-226) : découpe en morceaux de 1 Mo, recollage vérifié par l'empreinte, dédoublonnage.
 // D1 est simulé par node:sqlite avec les vraies migrations du coffre.
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { Coffre, CoffreError, decouper, recoller, sha256Hex, TAILLE_MORCEAU, verifier } from "../src/coffre.js";
 import { lienSigne, lienValide } from "../src/mcp/liens.js";
-
-function fauxD1(): D1Database {
-  const db = new DatabaseSync(":memory:");
-  for (const f of readdirSync("migrations-coffre").sort()) db.exec(readFileSync(`migrations-coffre/${f}`, "utf8"));
-  const stmt = (sql: string, vals: unknown[] = []) => ({
-    bind: (...v: unknown[]) => stmt(sql, v),
-    first: async () => (db.prepare(sql).get(...(vals)) as unknown) ?? null,
-    all: async () => ({ results: db.prepare(sql).all(...(vals)) }),
-    run: async () => db.prepare(sql).run(...(vals)),
-  });
-  const batch = async (stmts: ReturnType<typeof stmt>[]) => {
-    db.exec("BEGIN");
-    try {
-      const r = [];
-      for (const s of stmts) r.push(await s.run());
-      db.exec("COMMIT");
-      return r;
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
-  };
-  return { prepare: (sql: string) => stmt(sql), batch, _db: db } as unknown as D1Database;
-}
+import { fauxD1 } from "./faux-d1.js";
 
 const octets = (n: number, graine = 7) => Uint8Array.from({ length: n }, (_, i) => (i * graine + 13) % 251);
 const base = { bail_id: "b1", bien_id: "causses", type: "identite" as const, nom_fichier: "passeport.pdf", source: "drive" as const };
