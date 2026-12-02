@@ -7,6 +7,8 @@ export interface Env {
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
   LOGIN_PASSPHRASE?: string;
+  /** Jeton des agents telos-os (src/agent.ts, /agent/mcp). */
+  AGENT_TOKEN?: string;
   /** Clé HMAC des liens de téléchargement des PDF. */
   DOC_LINK_SECRET?: string;
   /** Cycle (phase 3) : envoi des mails de test depuis la boîte immo, lecture des virements Qonto. */

@@ -42,6 +42,10 @@ Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la dé
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».
 
+Agents de telos-os (LIFE-216, `src/agent.ts`) : même MCP sans OAuth, avec `Authorization: Bearer <jeton>` (élément
+1Password « gestion-locative-agent-token », secret `AGENT_TOKEN`). `/agent/mcp` sert tous les outils (CLI
+`./telos locatif`), `/agent/mcp/lecture` seulement les outils en lecture (connecteur Telos).
+
 ## Développer
 
 ```sh
