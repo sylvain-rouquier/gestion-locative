@@ -87,6 +87,10 @@ zone de loyer réglementé.
 
 ## Signature électronique maison (LIFE-225)
 
+Depuis la décision de Sylvain du 2026-12-02, liens, codes et exemplaires signés partent au vrai signataire (demande
+`mode = 'reel'`, défaut de `signature_demander`) ; `essai: true` garde tout dans la boîte immo. C'est la seule exception
+au mode test : avis, quittances et relances du cycle restent à la boîte immo.
+
 Signature électronique simple (eIDAS, art. 1367 du code civil), sans prestataire : `src/signature.ts`,
 `src/signature-web.ts`, `src/domain/signature.ts`, tables dans la base du coffre (`migrations-coffre/0003`).
 
