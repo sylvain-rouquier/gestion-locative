@@ -16,7 +16,9 @@ Décision d'architecture : `wiki/decisions/2026-12-01-gestion-locative-cloudflar
 | `src/store.ts` | Accès à D1 |
 | `src/mcp/` | Protocole MCP (JSON-RPC), outils, liens signés vers les PDF |
 | `src/index.ts` | OAuth 2.1 (phrase secrète), `/mcp`, `/docs/<id>` (PDF par lien signé, 7 jours) |
+| `src/coffre.ts` | Coffre des documents des locataires (LIFE-226), base D1 à part `gestion-locative-coffre` |
 | `migrations/` | Schéma D1 |
+| `migrations-coffre/` | Schéma du coffre |
 | `scripts/seed.mjs` | Chargement initial depuis telos-os (registre `immo/locataires.yaml` + export Qalimo) |
 | `scripts/deploy.sh` | Création des ressources, migrations, secrets, déploiement |
 
@@ -37,7 +39,8 @@ Il n'y a aucun réglage pour l'envoi réel : il viendra par une PR après la dé
 ## Outils MCP
 
 `baux_list`, `bail_get`, `compte`, `bail_creer` (nouveau locataire, LIFE-216), `bail_modifier`, `ecriture_ajouter`, `avis_echeance`, `quittance`, `document_lien`,
-`cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`.
+`cycle_lancer` (essai par défaut), `gestion_resume` (brief du matin), `virement_affecter`, `fichiers_list` et
+`fichier_lien` (coffre).
 
 Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par la phrase de l'élément 1Password
 « Gestion locative MCP login ».
@@ -45,6 +48,22 @@ Connecteur : `https://gestion-locative.<compte>.workers.dev/mcp`, connexion par 
 Agents de telos-os (LIFE-216, `src/agent.ts`) : même MCP sans OAuth, avec `Authorization: Bearer <jeton>` (élément
 1Password « gestion-locative-agent-token », secret `AGENT_TOKEN`). `/agent/mcp` sert tous les outils (CLI
 `./telos locatif`), `/agent/mcp/lecture` seulement les outils en lecture (connecteur Telos).
+
+## Coffre des documents (LIFE-226)
+
+Tout ce qui concerne un locataire ou un bien (pièce d'identité, bail signé, états des lieux, assurance, Visale, garant,
+quittances Qalimo, preuves de signature) est rangé dans une **seconde base D1**, `gestion-locative-coffre`, pour que les
+documents ne remplissent pas la base de gestion (500 Mo par base en offre gratuite). R2 n'est pas activé sur le compte
+(il demande une carte) : choix de Sylvain du 2026-12-02.
+
+- Un fichier = une fiche (`fichiers`) + des morceaux de 1 Mo (`morceaux`, une ligne D1 ne dépasse pas 2 Mo), écrits dans
+  un seul batch D1, donc tout ou rien. 50 Mo au plus par fichier.
+- L'empreinte SHA-256 est vérifiée à chaque lecture : un fichier abîmé renvoie une erreur, jamais un contenu faux.
+  Même fichier déposé deux fois pour le même bail : rangé une seule fois.
+- Dépôt : `POST /agent/fichiers` (jeton agent, multipart : `fichier`, `bail` ou `bien`, `type`, `nom`, `date_document`,
+  `source`, `source_ref`, `note`) ; côté telos-os, `./telos locatif deposer`.
+- Lecture : `fichiers_list`, `bail_get` (champ `fichiers`) et `fichier_lien`, lien signé de 7 jours vers `/fichiers/<id>`.
+- Rien n'est supprimé : pas de route ni d'outil de suppression.
 
 ## Développer
 

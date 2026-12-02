@@ -4,6 +4,8 @@ import type { Assurance, Bail, Bailleur, Bien, Ecriture, Garant, Statut, TypeEcr
 
 export interface Env {
   DB: D1Database;
+  /** Coffre des documents des locataires (LIFE-226), base D1 à part. */
+  COFFRE: D1Database;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
   LOGIN_PASSPHRASE?: string;

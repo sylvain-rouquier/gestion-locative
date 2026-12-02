@@ -3,7 +3,11 @@
 // et liens signés vers les PDF. README.md.
 import OAuthProvider, { AuthorizationError, CimdFetchError, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import { agentAutorise, outilsAgent, sameSecret } from "./agent.js";
+import { Coffre, CoffreError, type TypeFichier, type SourceFichier } from "./coffre.js";
 import { lancerCycle } from "./cycle.js";
+import { trouverBail } from "./domain/recherche.js";
+import { MetierError } from "./domain/calcul.js";
+import { Store } from "./store.js";
 import { lienValide } from "./mcp/liens.js";
 import { handleMcpHttp } from "./mcp/protocol.js";
 import { INSTRUCTIONS, TOOLS } from "./mcp/tools.js";
@@ -105,6 +109,61 @@ async function docRoute(url: URL, env: Env): Promise<Response> {
   });
 }
 
+/** Fichier du coffre, par lien signé (7 jours). */
+async function fichierRoute(url: URL, env: Env): Promise<Response> {
+  const id = decodeURIComponent(url.pathname.slice("/fichiers/".length));
+  if (!(await lienValide(env, id, url.searchParams.get("exp"), url.searchParams.get("sig"), Math.floor(Date.now() / 1000), "fichiers"))) {
+    return new Response("Lien expiré ou invalide.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+  }
+  const r = await new Coffre(env.COFFRE).lire(id);
+  if (!r) return new Response("Document introuvable.", { status: 404 });
+  return new Response(r.data, {
+    headers: { "content-type": r.fichier.mime, "content-disposition": `inline; filename="${r.fichier.nom_fichier.replace(/[^\w.\- ]/g, "_")}"`, "cache-control": "private, no-store", "x-robots-tag": "noindex" },
+  });
+}
+
+/** Dépôt d'un fichier dans le coffre par un agent telos-os (multipart : fichier, bail ou bien, type…). */
+async function depotRoute(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  if (!(await agentAutorise(request, env.AGENT_TOKEN))) return Response.json({ error: "unauthorized" }, { status: 401 });
+  try {
+    const form = await request.formData();
+    const f = form.get("fichier") as unknown as File | string | null;
+    if (!f || typeof f === "string") return Response.json({ error: { code: "BAD_ARG", message: "champ « fichier » manquant" } }, { status: 400 });
+    const txt = (k: string) => {
+      const v = form.get(k);
+      return typeof v === "string" && v.trim() ? v.trim() : null;
+    };
+    let bailId: string | null = null;
+    let bienId = txt("bien");
+    if (txt("bail")) {
+      const bail = trouverBail(await new Store(env.DB).baux(), txt("bail")!);
+      bailId = bail.id;
+      bienId = bail.bien_id;
+    }
+    const { fichier, deja } = await new Coffre(env.COFFRE).ajouter(
+      {
+        bail_id: bailId,
+        bien_id: bienId,
+        type: (txt("type") ?? "autre") as TypeFichier,
+        nom_fichier: txt("nom") ?? f.name,
+        mime: f.type || undefined,
+        data: new Uint8Array(await f.arrayBuffer()),
+        date_document: txt("date_document"),
+        source: (txt("source") ?? "agent") as SourceFichier,
+        source_ref: txt("source_ref"),
+        note: txt("note"),
+      },
+      new Date(),
+    );
+    return Response.json({ fichier, deja });
+  } catch (e) {
+    if (e instanceof CoffreError || e instanceof MetierError) return Response.json({ error: { code: e.code, message: e.message } }, { status: 400 });
+    console.error("depot", (e as Error).message);
+    return Response.json({ error: { code: "INTERNE", message: "erreur interne" } }, { status: 500 });
+  }
+}
+
 const mcpHandler = {
   fetch: (request: Request, env: Env) => handleMcpHttp(request, TOOLS, { env, origin: new URL(request.url).origin, now: () => new Date() }, INSTRUCTIONS),
 };
@@ -124,6 +183,8 @@ const defaultHandler = {
     const outils = outilsAgent(url.pathname, TOOLS);
     if (outils) return agentRoute(request, env, outils);
     if (url.pathname.startsWith("/docs/") && request.method === "GET") return docRoute(url, env);
+    if (url.pathname.startsWith("/fichiers/") && request.method === "GET") return fichierRoute(url, env);
+    if (url.pathname === "/agent/fichiers") return depotRoute(request, env);
     if (url.pathname === "/") return new Response("Gestion locative — point d'accès MCP : /mcp\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
     return new Response("not found", { status: 404 });
   },

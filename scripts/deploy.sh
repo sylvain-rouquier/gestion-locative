@@ -42,18 +42,23 @@ py() { python3 -c "import sys,json; d=json.load(sys.stdin); $1"; }
 echo "→ base D1 et espace KV" >&2
 DB_ID="$(cf "$CF/d1/database?name=$DB_NAME" | py "print(next((x['uuid'] for x in d['result'] if x['name']=='$DB_NAME'),''))")"
 [ -n "$DB_ID" ] || DB_ID="$(cf -X POST "$CF/d1/database" -d "{\"name\":\"$DB_NAME\",\"primary_location_hint\":\"weur\"}" | py "print(d['result']['uuid'])")"
+COFFRE_NAME="gestion-locative-coffre"   # coffre des documents (LIFE-226)
+COFFRE_ID="$(cf "$CF/d1/database?name=$COFFRE_NAME" | py "print(next((x['uuid'] for x in d['result'] if x['name']=='$COFFRE_NAME'),''))")"
+[ -n "$COFFRE_ID" ] || COFFRE_ID="$(cf -X POST "$CF/d1/database" -d "{\"name\":\"$COFFRE_NAME\",\"primary_location_hint\":\"weur\"}" | py "print(d['result']['uuid'])")"
 KV_ID="$(cf "$CF/storage/kv/namespaces?per_page=100" | py "print(next((n['id'] for n in d['result'] if n['title']=='$KV_TITLE'),''))")"
 [ -n "$KV_ID" ] || KV_ID="$(cf -X POST "$CF/storage/kv/namespaces" -d "{\"title\":\"$KV_TITLE\"}" | py "print(d['result']['id'])")"
-python3 - "$DB_ID" "$KV_ID" <<'PY'
+python3 - "$DB_ID" "$KV_ID" "$COFFRE_ID" <<'PY'
 import re, sys
 s = open("wrangler.toml").read()
-s = re.sub(r'(database_id = )"[^"]*"', rf'\1"{sys.argv[1]}"', s)
+s = re.sub(r'(database_name = "gestion-locative"\ndatabase_id = )"[^"]*"', rf'\1"{sys.argv[1]}"', s)
+s = re.sub(r'(database_name = "gestion-locative-coffre"\ndatabase_id = )"[^"]*"', rf'\1"{sys.argv[3]}"', s)
 s = re.sub(r'(\[\[kv_namespaces\]\][^\[]*?\nid = )"[^"]*"', rf'\1"{sys.argv[2]}"', s, flags=re.S)
 open("wrangler.toml", "w").write(s)
 PY
 
 echo "→ migrations" >&2
 $WRANGLER d1 migrations apply "$DB_NAME" --remote >&2
+$WRANGLER d1 migrations apply "$COFFRE_NAME" --remote >&2
 
 if [ "${1:-}" = "--seed" ]; then
   echo "→ chargement initial" >&2

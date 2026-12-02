@@ -61,7 +61,8 @@ export function construireBail(n: NouveauBail, existants: Bail[], chambresDuBien
   const prenom = n.prenom.trim();
   const nom = n.nom.trim().toUpperCase();
   if (!prenom || !nom) throw new MetierError("BAD_ARG", "prénom et nom requis");
-  const occupe = existants.find((b) => b.bien_id === n.bien && b.chambre === n.chambre && (b.statut === "actif" || b.statut === "preavis") && b.fin >= n.debut);
+  // Passage de relais le même jour (sortie à l'EDL de midi, entrée l'après-midi) : permis, comme dans Qalimo (Cochet → Dinguem-Nayal, 2026-12-04).
+  const occupe = existants.find((b) => b.bien_id === n.bien && b.chambre === n.chambre && (b.statut === "actif" || b.statut === "preavis") && b.fin > n.debut);
   if (occupe) throw new MetierError("OCCUPEE", `chambre ${n.chambre} de ${n.bien} occupée jusqu'au ${occupe.fin} (${occupe.prenom} ${occupe.nom}, ${occupe.id}) : corrige d'abord ce bail (fin, statut)`);
   const id = `${n.bien}-ch${n.chambre}-${n.debut.slice(0, 7)}-${slug(nom)}`;
   if (existants.some((b) => b.id === id)) throw new MetierError("EXISTE", `bail déjà créé : ${id}`);

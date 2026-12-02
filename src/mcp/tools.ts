@@ -7,6 +7,7 @@ import { construireBail } from "../domain/bail.js";
 import { EN_COURS, trouverBail } from "../domain/recherche.js";
 import { type Bail, type Ecriture, TYPES_ECRITURE, type TypeEcriture } from "../domain/types.js";
 import { type Env, Store } from "../store.js";
+import { Coffre, type Fichier, TYPES_FICHIER } from "../coffre.js";
 import { lienSigne } from "./liens.js";
 import { type Tool, ToolError } from "./protocol.js";
 
@@ -96,6 +97,8 @@ async function vueDocument(ctx: ToolCtx, bail: Bail, type: "avis" | "quittance",
   return { document_id: doc.id, fichier: doc.nom, lien: await lienSigne(ctx, doc.id), dossier_drive: `…/CHAMBRE ${bail.chambre}/<date d'entrée> - ${bail.prenom} ${bail.nom}/${type === "quittance" ? "QUITTANCES" : "AVIS"}` };
 }
 
+const vueFichier = (f: Fichier) => ({ fichier_id: f.id, type: f.type, nom: f.nom_fichier, date: f.date_document, taille_ko: Math.ceil(f.taille / 1024), source: f.source, bail: f.bail_id, bien: f.bien_id, note: f.note });
+
 export const TOOLS: T[] = [
   {
     name: "baux_list",
@@ -126,7 +129,8 @@ export const TOOLS: T[] = [
     run: protege(async (a, ctx) => {
       const { store, bail } = await charger(ctx, a.bail);
       const ec = await store.ecritures(bail.id);
-      return { bail: vueBail(bail), solde: solde(ec) / 100, depot_detenu: soldeDepot(ec) / 100, documents: await store.documents(bail.id) };
+      const fichiers = (await new Coffre(ctx.env.COFFRE).lister({ bail_id: bail.id })).map(vueFichier);
+      return { bail: vueBail(bail), solde: solde(ec) / 100, depot_detenu: soldeDepot(ec) / 100, documents: await store.documents(bail.id), fichiers };
     }),
   },
   {
@@ -328,6 +332,39 @@ export const TOOLS: T[] = [
     inputSchema: { type: "object", properties: { document_id: { type: "string" } }, required: ["document_id"] },
     readOnly: true,
     run: protege(async (a, ctx) => ({ lien: await lienSigne(ctx, String(a.document_id)) })),
+  },
+  {
+    name: "fichiers_list",
+    title: "Coffre des documents",
+    description:
+      "Documents rangés dans le coffre (pièce d'identité, bail signé, états des lieux, assurance, Visale, garant, quittances Qalimo…), par bail, par bien ou par type. Sans filtre : tout le coffre et son volume.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bail: { type: "string", description: "id, id Qalimo ou mots du nom du locataire" },
+        bien: { type: "string", enum: ["ancely", "causses", "amouroux"] },
+        type: { type: "string", enum: [...TYPES_FICHIER] },
+      },
+    },
+    readOnly: true,
+    run: protege(async (a, ctx) => {
+      const coffre = new Coffre(ctx.env.COFFRE);
+      const bail_id = a.bail ? (await charger(ctx, a.bail)).bail.id : undefined;
+      const fichiers = await coffre.lister({ bail_id, bien_id: str(a.bien), type: str(a.type) });
+      return { fichiers: fichiers.map(vueFichier), ...(bail_id || a.bien || a.type ? {} : { volume: await coffre.volume() }) };
+    }),
+  },
+  {
+    name: "fichier_lien",
+    title: "Lien d'un fichier du coffre",
+    description: "Lien (7 jours) pour ouvrir un fichier du coffre (`fichier_id` donné par fichiers_list ou bail_get).",
+    inputSchema: { type: "object", properties: { fichier_id: { type: "string" } }, required: ["fichier_id"] },
+    readOnly: true,
+    run: protege(async (a, ctx) => {
+      const f = await new Coffre(ctx.env.COFFRE).fiche(String(a.fichier_id));
+      if (!f) throw new ToolError("NOT_FOUND", `fichier ${a.fichier_id} introuvable`);
+      return { ...vueFichier(f), lien: await lienSigne(ctx, f.id, "fichiers") };
+    }),
   },
   {
     name: "cycle_lancer",
