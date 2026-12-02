@@ -143,9 +143,12 @@ export function rapprocher(v: Virement, baux: Bail[], ecrituresParBail: Map<stri
   }
   const bail = retenus[0]!;
   // Déjà au compte : un paiement du même montant à 4 jours près, ou plusieurs écritures du même jour qui font ensemble ce
-  // montant (Qalimo coupe un virement « loyer + dépôt » en paiement et paiement_dg).
+  // montant (Qalimo coupe un virement « loyer + dépôt » en paiement et paiement_dg). Deux virements distincts de la même
+  // source (même lecteur bancaire) ne se confondent pas ; un virement lu par la banque en direct (eb:…) retrouve en
+  // revanche le même virement déjà inscrit depuis Qonto, au moment de la bascule (LIFE-227).
+  const source = v.id.startsWith("eb:") ? "banque" : "qonto";
   const proches = (ecrituresParBail.get(bail.id) ?? []).filter(
-    (e) => (e.type === "paiement" || e.type === "paiement_dg") && Math.abs(ecartJours(e.date, v.date)) <= 4 && (e.source !== "qonto" || e.source_id === v.id),
+    (e) => (e.type === "paiement" || e.type === "paiement_dg") && Math.abs(ecartJours(e.date, v.date)) <= 4 && (e.source !== source || e.source_id === v.id),
   );
   const seul = proches.find((e) => e.montant === v.montant);
   if (seul) return { statut: "deja_au_compte", bail_id: bail.id, ecriture_id: seul.id };

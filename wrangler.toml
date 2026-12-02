@@ -15,7 +15,7 @@ migrations_dir = "migrations"
 [[d1_databases]]
 binding = "COFFRE"
 database_name = "gestion-locative-coffre"
-database_id = ""
+database_id = "a1be20d3-7f1c-47ba-a4af-58dc1e5839a3"
 migrations_dir = "migrations-coffre"
 
 # Jetons OAuth (hachés) et clients enregistrés.
