@@ -370,7 +370,7 @@ export const TOOLS: T[] = [
     name: "signature_demander",
     title: "Faire signer un document",
     description:
-      "Lance la signature électronique maison d'un document du coffre (par défaut, le dernier bail généré du locataire) : chaque signataire reçoit un lien personnel, un code par mail, lit, dessine sa signature et consent ; le PDF scellé et le dossier de preuve sont rangés au coffre et envoyés à tous. Ordre par défaut : bailleur puis locataire. Liens et codes partent aux vrais signataires (décision de Sylvain du 2026-12-02) : ne lancer qu'après que Sylvain a validé le bail. `essai: true` : tout part à la boîte immo.",
+      "Lance la signature électronique maison d'un document du coffre (par défaut, le dernier bail généré du locataire) : chaque signataire reçoit un lien personnel par mail, relit le document dans la page, adopte sa signature (son nom en écriture manuscrite, ou dessinée) et clique sur « Terminer » ; le PDF signé (cachet « Signé électroniquement par » dans chaque zone) et le certificat de signature, document à part, sont rangés au coffre et envoyés à tous. Ordre par défaut : bailleur puis locataire. Les liens partent aux vrais signataires (décision de Sylvain du 2026-12-02) : ne lancer qu'après que Sylvain a validé le bail. `essai: true` : tout part à la boîte immo.",
     inputSchema: {
       type: "object",
       properties: {
@@ -378,7 +378,7 @@ export const TOOLS: T[] = [
         fichier_id: { type: "string", description: "à la place de `bail` : un PDF précis du coffre" },
         ordre: { type: "string", enum: ["bailleur_d_abord", "locataire_d_abord"] },
         objet: { type: "string", description: "défaut : « Bail de colocation, <adresse>, chambre n »" },
-        essai: { type: "boolean", description: "true : liens, codes et exemplaires à la boîte immo seulement" },
+        essai: { type: "boolean", description: "true : liens et exemplaires à la boîte immo seulement" },
       },
     },
     readOnly: false,

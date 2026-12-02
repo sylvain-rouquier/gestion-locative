@@ -87,25 +87,33 @@ zone de loyer réglementé.
 
 ## Signature électronique maison (LIFE-225)
 
-Depuis la décision de Sylvain du 2026-12-02, liens, codes et exemplaires signés partent au vrai signataire (demande
+Depuis la décision de Sylvain du 2026-12-02, liens et exemplaires signés partent au vrai signataire (demande
 `mode = 'reel'`, défaut de `signature_demander`) ; `essai: true` garde tout dans la boîte immo. C'est la seule exception
 au mode test : avis, quittances et relances du cycle restent à la boîte immo.
 
 Signature électronique simple (eIDAS, art. 1367 du code civil), sans prestataire : `src/signature.ts`,
-`src/signature-web.ts`, `src/domain/signature.ts`, tables dans la base du coffre (`migrations-coffre/0003`).
+`src/signature-web.ts`, `src/domain/signature.ts`, tables dans la base du coffre (`migrations-coffre/0003`, `0006`).
+Le parcours du signataire est celui des grands services de signature (LIFE-232), à nos couleurs :
 
 1. `signature_demander` (par défaut le dernier bail généré, bailleur puis locataire) : chaque signataire reçoit à son
-   tour un lien personnel `/signer/<jeton>` (seule l'empreinte du jeton est gardée ; un nouveau lien remplace l'ancien).
-2. Sur la page : lecture du PDF, code à 6 chiffres reçu par mail (10 minutes, 5 essais, 6 codes au plus, un par
-   minute), signature dessinée, case de consentement.
-3. À chaque étape, l'empreinte SHA-256 du document est revérifiée. Quand tout le monde a signé : PDF scellé
-   (signatures dans les zones du bail, mention et empreinte en pied de page, dossier de preuve en annexe : signataires,
-   horodatages, IP, navigateurs, journal) et certificat séparé avec l'empreinte du PDF scellé, rangés au coffre
-   (`bail_signe`, `preuve_signature`) et envoyés à chacun.
+   tour un mail avec un bouton « Relire le document » vers son lien personnel `/signer/<jeton>` (seule l'empreinte du
+   jeton est gardée ; un nouveau lien remplace l'ancien). Ce lien l'identifie : il n'y a pas de code à saisir.
+2. Sur la page : accord pour signer électroniquement, puis le document affiché page par page (pdf.js) avec la balise
+   « Signer » posée dans sa zone de signature et les signatures déjà posées par les autres. Un clic ouvre « Adopte ta
+   signature » : son nom en écriture manuscrite (quatre styles) ou une signature dessinée. « Terminer » envoie.
+3. À chaque étape, l'empreinte SHA-256 du document est revérifiée. Quand tout le monde a signé : PDF signé (un cachet
+   « Signé électroniquement par », nom, date et identifiant dans chaque zone ; identifiant de l'enveloppe en pied de
+   page ; aucune page ajoutée) et **certificat de signature**, document à part (enveloppe, signataires avec signature,
+   horodatages et IP, journal, empreintes du document et du PDF signé). Les deux sont rangés au coffre (`bail_signe`,
+   `preuve_signature`) et envoyés à chacun.
 4. `signature_etat` suit une demande ; `signature_relancer` renvoie un lien ; `signature_annuler` ferme une demande
    (rien n'est effacé).
 
-**MODE TEST** : liens, codes et exemplaires partent à la boîte immo (`[TEST → adresse]`), comme le cycle.
+Lecteur PDF et polices manuscrites (Dancing Script, Sacramento, Caveat, Homemade Apple) : copiés de `node_modules` vers
+`public/signer-assets/` par `scripts/assets.mjs` (lancé par wrangler avant `dev` et `deploy`) et servis en fichiers
+statiques. Aperçu local du parcours complet, sans Cloudflare : `npx tsx scripts/apercu-signature.ts`.
+
+**Demande en essai** : liens et exemplaires partent à la boîte immo (`[TEST → adresse]`), comme le cycle.
 
 ## Comptes bancaires lus en direct (LIFE-227)
 
