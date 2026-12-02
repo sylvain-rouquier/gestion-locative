@@ -11,6 +11,8 @@ import { Coffre, type Fichier, TYPES_FICHIER } from "../coffre.js";
 import { genererBail } from "../bail-genere.js";
 import type { FicheBien } from "../domain/bail-texte.js";
 import { POLICES } from "../polices.js";
+import { SignatureError, signaturesDe, type Role } from "../signature.js";
+import { BOITE_IMMO } from "../services/gmail.js";
 import { lienSigne } from "./liens.js";
 import { type Tool, ToolError } from "./protocol.js";
 
@@ -360,6 +362,103 @@ export const TOOLS: T[] = [
       const r = await genererBail(ctx.env, bail, POLICES, ctx.now());
       await store.journal("bail_generer", bail.id, { fichier_id: r.fichier.id, version: r.version, sha256: r.fichier.sha256 }, iso(ctx.now()));
       return { ...vueFichier(r.fichier), pages: r.pages, version: r.version, sha256: r.fichier.sha256, lien: await lienSigne(ctx, r.fichier.id, "fichiers") };
+    }),
+  },
+  {
+    name: "signature_demander",
+    title: "Faire signer un document",
+    description:
+      "Lance la signature électronique maison d'un document du coffre (par défaut, le dernier bail généré du locataire) : chaque signataire reçoit un lien personnel, un code par mail, lit, dessine sa signature et consent ; le PDF scellé et le dossier de preuve sont rangés au coffre et envoyés à tous. Ordre par défaut : bailleur puis locataire. MODE TEST : tous les mails partent à la boîte immo de Sylvain.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bail: { type: "string", description: "locataire : signe son dernier bail généré" },
+        fichier_id: { type: "string", description: "à la place de `bail` : un PDF précis du coffre" },
+        ordre: { type: "string", enum: ["bailleur_d_abord", "locataire_d_abord"] },
+        objet: { type: "string", description: "défaut : « Bail de colocation, <adresse>, chambre n »" },
+      },
+    },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const store = new Store(ctx.env.DB);
+      const coffre = new Coffre(ctx.env.COFFRE);
+      let fichier = a.fichier_id ? await coffre.fiche(String(a.fichier_id)) : null;
+      const bail = a.bail ? (await charger(ctx, a.bail)).bail : fichier?.bail_id ? (await store.baux()).find((b) => b.id === fichier!.bail_id) ?? null : null;
+      if (!fichier && bail) fichier = (await coffre.lister({ bail_id: bail.id, type: "bail" })).find((f) => f.source === "gestion") ?? null;
+      if (!fichier) throw new ToolError("NOT_FOUND", "aucun document à signer : générer le bail (bail_generer) ou donner fichier_id");
+      if (!bail) throw new ToolError("BAD_ARG", "document sans bail : signataires inconnus");
+      if (!bail.email) throw new ToolError("BAD_ARG", `pas d'e-mail pour ${bail.prenom} ${bail.nom} (bail_modifier email=…)`);
+      const bailleur = await store.bailleur();
+      const bien = await store.bien(bail.bien_id);
+      const l = { role: "locataire" as Role, nom: `${bail.prenom} ${bail.nom}`, email: bail.email };
+      const b = { role: "bailleur" as Role, nom: bailleur.nom, email: bailleur.email ?? BOITE_IMMO };
+      const sig = await signaturesDe(ctx.env, ctx.origin);
+      try {
+        const r = await sig.creer({ fichier, objet: str(a.objet) ?? `Bail de colocation, ${bien.adresse}, chambre ${bail.chambre}`, signataires: a.ordre === "locataire_d_abord" ? [l, b] : [b, l] }, ctx.now());
+        await store.journal("signature_demander", bail.id, { demande: r.demande.id, fichier: fichier.id }, iso(ctx.now()));
+        return { demande: r.demande.id, document: fichier.nom_fichier, sha256: r.demande.sha256, expire_le: r.demande.expire_le, signataires: r.signataires.map((s) => ({ ordre: s.ordre, role: s.role, nom: s.nom, email: s.email, statut: s.statut })), mode: "test : liens et codes envoyés à la boîte immo" };
+      } catch (e) {
+        if (e instanceof SignatureError) throw new ToolError(e.code, e.message);
+        throw e;
+      }
+    }),
+  },
+  {
+    name: "signature_etat",
+    title: "Où en est la signature",
+    description: "État des demandes de signature d'un bail (ou d'une demande `demande`) : signataires, journal, document signé et preuve quand c'est fini.",
+    inputSchema: { type: "object", properties: { bail: { type: "string" }, demande: { type: "string" } } },
+    readOnly: true,
+    run: protege(async (a, ctx) => {
+      const sig = await signaturesDe(ctx.env, ctx.origin);
+      const ds = a.demande ? [await sig.demande(String(a.demande))].filter((d) => d !== null) : a.bail ? await sig.demandesDuBail((await charger(ctx, a.bail)).bail.id) : [];
+      if (!ds.length) throw new ToolError("NOT_FOUND", "aucune demande de signature");
+      return Promise.all(
+        ds.map(async (d) => ({
+          demande: d.id,
+          objet: d.objet,
+          statut: d.statut,
+          expire_le: d.expire_le,
+          signataires: (await sig.signataires(d.id)).map((s) => ({ role: s.role, nom: s.nom, email: s.email, statut: s.statut, signe_le: s.signe_le, ip: s.ip })),
+          journal: await sig.evenements(d.id),
+          signe: d.resultat_id ? { fichier_id: d.resultat_id, lien: await lienSigne(ctx, d.resultat_id, "fichiers") } : null,
+          preuve: d.preuve_id ? { fichier_id: d.preuve_id, lien: await lienSigne(ctx, d.preuve_id, "fichiers") } : null,
+        })),
+      );
+    }),
+  },
+  {
+    name: "signature_relancer",
+    title: "Renvoyer le lien de signature",
+    description: "Renvoie un nouveau lien à la personne qui doit signer (l'ancien ne marche plus). MODE TEST : boîte immo.",
+    inputSchema: { type: "object", properties: { demande: { type: "string" } }, required: ["demande"] },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const sig = await signaturesDe(ctx.env, ctx.origin);
+      try {
+        const s = await sig.relancer(String(a.demande), ctx.now());
+        return { demande: a.demande, relance: { nom: s.nom, email: s.email } };
+      } catch (e) {
+        if (e instanceof SignatureError) throw new ToolError(e.code, e.message);
+        throw e;
+      }
+    }),
+  },
+  {
+    name: "signature_annuler",
+    title: "Annuler une demande de signature",
+    description: "Ferme une demande en cours (les liens cessent de marcher). Rien n'est effacé : la demande reste avec son journal.",
+    inputSchema: { type: "object", properties: { demande: { type: "string" }, motif: { type: "string" } }, required: ["demande", "motif"] },
+    readOnly: false,
+    run: protege(async (a, ctx) => {
+      const sig = await signaturesDe(ctx.env, ctx.origin);
+      try {
+        await sig.annuler(String(a.demande), String(a.motif), ctx.now());
+        return { demande: a.demande, statut: "annule" };
+      } catch (e) {
+        if (e instanceof SignatureError) throw new ToolError(e.code, e.message);
+        throw e;
+      }
     }),
   },
   {
