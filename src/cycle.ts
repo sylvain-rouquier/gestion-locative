@@ -1,7 +1,7 @@
 // Le cycle quotidien (cron du Worker, sans IA) : virements Qonto → compte des locataires, puis avis, quittances et
 // relances. MODE TEST : chaque mail part à la boîte immo de Sylvain, jamais au locataire (voir services/gmail.ts).
-import { dateEcheance, euros, periodeDuBail } from "./domain/calcul.js";
-import { type Action, actionsDuJour, ajouterJours, rapprocher } from "./domain/cycle.js";
+import { appelsAInscrire, dateEcheance, euros, periodeDuBail } from "./domain/calcul.js";
+import { type Action, actionsDuJour, ajouterJours, ecrituresDuVirement, rapprocher } from "./domain/cycle.js";
 import { mailAlerteLoyer, mailAvis, mailQuittance, mailRelanceAssurance, mailRelanceLoyer, type Message } from "./domain/messages.js";
 import type { Bail, Ecriture } from "./domain/types.js";
 import { produireAvis, produireQuittance } from "./documents.js";
@@ -64,10 +64,12 @@ export async function lancerCycle(env: Env, o: { today: string; now: string; ess
         if (o.essai) continue;
         let ecritureId: number | null = r.statut === "deja_au_compte" ? (r.ecriture_id ?? null) : null;
         if (r.statut === "affecte") {
-          const e: Ecriture = { bail_id: r.bail_id, date: c.date, type: "paiement", montant: c.montant, libelle: c.libelle, periode: null, source: sourceEcriture(c.id), source_id: c.id };
-          ecritureId = (await store.ajouterEcritures([e], o.now))[0] ?? null;
+          // Virement d'entrée (dépôt + premier loyer) : ventilé en paiement_dg + paiement (LIFE-245).
+          const ecs = ecrituresDuVirement(r.bail_id, c, sourceEcriture(c.id), r.depot);
+          const ids = await store.ajouterEcritures(ecs, o.now);
+          ecritureId = ids[0] ?? null;
           ecritures.set(r.bail_id, await store.ecritures(r.bail_id));
-          await store.journal("paiement_qonto", r.bail_id, { ecriture_id: ecritureId, ...e }, o.now);
+          await store.journal("paiement_qonto", r.bail_id, { ecriture_id: ecritureId, ...ecs[0], ...(r.depot ? { depot: r.depot, ecritures: ecs.map((e, i) => ({ id: ids[i], ...e })) } : {}) }, o.now);
         }
         await store.noterQonto({ id: c.id, bien_id: bien, date: c.date, montant: c.montant, libelle: c.libelle, statut: r.statut, bail_id: ligne.bail ?? null, ecriture_id: ecritureId, motif: ligne.motif ?? null }, o.now);
       }
@@ -100,6 +102,13 @@ export async function lancerCycle(env: Env, o: { today: string; now: string; ess
 }
 
 async function executer(env: Env, store: Store, bail: Bail, a: Action, o: { today: string; now: string }) {
+  if (a.type === "appels") {
+    // L'avis du mois est déjà parti : on inscrit seulement les appels, sans mail.
+    const appels = appelsAInscrire(bail, a.mois);
+    await store.ajouterEcritures(appels, o.now);
+    await store.journal("appels_inscrits", bail.id, { mois: a.mois, appels, par: "cycle" }, o.now);
+    return;
+  }
   let msg: Message;
   let doc: { id: string; nom: string; pdf: Uint8Array } | undefined;
   let pour: string | null = bail.email;

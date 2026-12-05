@@ -1,5 +1,5 @@
 // Règles du cycle mensuel, sans effet de bord : quoi envoyer aujourd'hui, à quel locataire, et à qui revient un virement.
-import { appelsDuMois, dateEcheance, MetierError, periodeDuBail, solde } from "./calcul.js";
+import { appelsDuMois, dateEcheance, MetierError, montantsDuMois, periodeDuBail, solde, soldeDepot } from "./calcul.js";
 import { EN_COURS } from "./recherche.js";
 import type { Bail, Ecriture } from "./types.js";
 
@@ -14,7 +14,8 @@ export const ALERTE_LOYER_J = 21;
 /** Attestation d'assurance absente ou expirée : rappel toutes les 2 semaines, comme Qalimo. */
 export const RELANCE_ASSURANCE_JOURS = 14;
 
-export type TypeEnvoi = "avis" | "quittance" | "relance_loyer" | "relance_assurance" | "alerte_loyer";
+/** `appels` : inscription des appels du mois au compte, sans mail (l'avis du mois est déjà parti). */
+export type TypeEnvoi = "avis" | "appels" | "quittance" | "relance_loyer" | "relance_assurance" | "alerte_loyer";
 export interface Action {
   bail_id: string;
   type: TypeEnvoi;
@@ -64,6 +65,14 @@ export function actionsDuJour(bail: Bail, ecritures: Ecriture[], envois: EnvoiFa
   const prochain = moisSuivant(mois);
   if (Number(today.slice(8)) >= JOUR_AVIS && prochain >= DEBUT_CYCLE && couvre(bail, prochain) && !deja("avis", prochain)) {
     out.push({ bail_id: bail.id, type: "avis", mois: prochain, palier: 1 });
+  }
+
+  // Mois courant sans appel inscrit (mois d'entrée d'un bail créé sans ses appels, avis fait en aperçu…) : rattrapé
+  // tout de suite, sinon le compte reste en crédit, sans quittance ni relance (LIFE-245). L'avis part s'il n'est pas
+  // déjà parti ; sinon les appels sont inscrits sans renvoyer l'avis.
+  const appelsCourants = appelsDuMois(ecritures, mois);
+  if (!appelsCourants && mois >= DEBUT_CYCLE && couvre(bail, mois)) {
+    out.push({ bail_id: bail.id, type: deja("avis", mois) ? "appels" : "avis", mois, palier: 1 });
   }
 
   // Mois appelés à partir de DEBUT_CYCLE, jusqu'au mois courant.
@@ -117,7 +126,8 @@ export interface Virement {
   libelle: string;
 }
 export type Rapprochement =
-  | { statut: "affecte"; bail_id: string }
+  /** `depot` : part du virement (centimes) à inscrire en paiement du dépôt de garantie (virement d'entrée). */
+  | { statut: "affecte"; bail_id: string; depot?: number }
   | { statut: "deja_au_compte"; bail_id: string; ecriture_id?: number }
   | { statut: "a_affecter"; motif: string; candidats: string[] }
   | { statut: "ignore"; motif: string };
@@ -157,5 +167,49 @@ export function rapprocher(v: Virement, baux: Bail[], ecrituresParBail: Map<stri
   for (const groupe of parJour.values()) {
     if (groupe.length > 1 && groupe.reduce((s, e) => s + e.montant, 0) === v.montant) return { statut: "deja_au_compte", bail_id: bail.id, ecriture_id: groupe[0]!.id };
   }
-  return { statut: "affecte", bail_id: bail.id };
+  const depot = depotDansVirement(bail, ecrituresParBail.get(bail.id) ?? [], v);
+  return depot > 0 ? { statut: "affecte", bail_id: bail.id, depot } : { statut: "affecte", bail_id: bail.id };
+}
+
+/** Fenêtre autour de l'entrée où un virement peut être le virement d'entrée (dépôt + premier loyer). */
+export const FENETRE_ENTREE_JOURS = 60;
+
+/**
+ * Virement d'entrée (LIFE-245) : quand le dépôt de garantie appelé n'est pas encore payé et que ce virement, ajouté aux
+ * paiements déjà reçus depuis l'entrée, fait exactement dépôt + premier loyer (en un ou plusieurs virements), le dépôt
+ * en fait partie. Rend le montant du dépôt encore dû (centimes) ; 0 sinon. Le reste du virement est un paiement de loyer.
+ */
+export function depotDansVirement(bail: Bail, ecritures: Ecriture[], v: Virement): number {
+  const depotDu = -soldeDepot(ecritures);
+  if (depotDu <= 0) return 0;
+  const depuis = ajouterJours(bail.debut, -FENETRE_ENTREE_JOURS);
+  if (v.date < depuis || v.date > ajouterJours(bail.debut, FENETRE_ENTREE_JOURS)) return 0;
+  const recus = ecritures.filter((e) => e.type === "paiement" && e.date >= depuis).reduce((s, e) => s + e.montant, 0);
+  const total = recus + v.montant;
+  const moisEntree = moisDe(bail.debut);
+  const premierLoyer = appelsDuMois(ecritures, moisEntree)?.total ?? montantsDuMois(bail, periodeDuBail(bail, moisEntree)).total;
+  // Premier loyer appelé, ou tout ce qui est appelé à ce jour (entrée en fin de mois : prorata + mois suivant).
+  const attendus = new Set([depotDu + premierLoyer]);
+  const appele = -solde(ecritures, (e) => e.periode !== null);
+  if (appele > 0) attendus.add(depotDu + appele);
+  return attendus.has(total) ? depotDu : 0;
+}
+
+/**
+ * Écritures d'un virement affecté : un paiement, ou pour un virement d'entrée le paiement du dépôt et celui du loyer.
+ * Quand le virement est plus petit que le dépôt (dépôt payé en plusieurs fois, déjà inscrit en paiement), le reste du
+ * dépôt est reclassé par une écriture inverse (paiement négatif) et son paiement_dg : rien n'est supprimé.
+ */
+export function ecrituresDuVirement(bailId: string, v: Virement, source: Ecriture["source"], depot = 0): Ecriture[] {
+  const base = { bail_id: bailId, date: v.date, periode: null, source };
+  const dg = Math.min(depot, v.montant);
+  const out: Ecriture[] = [];
+  if (v.montant - dg > 0) out.push({ ...base, type: "paiement", montant: v.montant - dg, libelle: v.libelle, source_id: v.id });
+  if (dg > 0) out.push({ ...base, type: "paiement_dg", montant: dg, libelle: `${v.libelle} (dépôt de garantie)`, source_id: dg === v.montant ? v.id : `${v.id}#dg` });
+  const reste = depot - dg;
+  if (reste > 0) {
+    const r = { ...base, libelle: "Reclassement en dépôt de garantie", source: "agent" as const, source_id: null };
+    out.push({ ...r, type: "paiement", montant: -reste }, { ...r, type: "paiement_dg", montant: reste });
+  }
+  return out;
 }
