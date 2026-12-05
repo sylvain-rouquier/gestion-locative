@@ -30,8 +30,11 @@ Qalimo) : un appel est négatif, un paiement positif ; le dépôt de garantie es
 Cron du Worker à 5h30 UTC, sans IA (`src/cycle.ts`, règles dans `src/domain/cycle.ts`) :
 1. virements entrants des trois comptes lus dans Qonto, ou directement à la banque pour un compte lié (LIFE-227,
    ci-dessous), en lecture seule, et inscrits au compte du locataire reconnu dans
-   le libellé ; sinon « à attribuer » (outil `virement_affecter`). Pas de doublon avec ce qui est déjà au compte ;
-2. avis du mois suivant à partir du 25, quittance dès qu'un mois est soldé, relance du loyer à J+11 (comme Qalimo),
+   le libellé ; sinon « à attribuer » (outil `virement_affecter`). Pas de doublon avec ce qui est déjà au compte.
+   Le virement d'entrée (dépôt + premier loyer, en un ou plusieurs virements) est ventilé en `paiement_dg` + `paiement`
+   (LIFE-245) ;
+2. appels du mois courant s'il n'y en a pas (mois d'entrée, avis fait en aperçu : avis envoyé, ou appels seuls si l'avis
+   est déjà parti, LIFE-245), avis du mois suivant à partir du 25, quittance dès qu'un mois est soldé, relance du loyer à J+11 (comme Qalimo),
    alerte à Sylvain à J+21, rappel d'attestation d'assurance toutes les 2 semaines.
 
 **MODE TEST** : chaque mail part à la boîte immo de Sylvain (`[TEST → adresse du locataire]`), jamais au locataire.

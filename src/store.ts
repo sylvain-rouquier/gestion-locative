@@ -158,8 +158,11 @@ export class Store {
     return results.map((r) => Number(r.numero));
   }
 
-  /** Nouveau bail, avec l'appel du dépôt de garantie à la date d'entrée (comme Qalimo), en une seule transaction. */
-  async creerBail(b: Bail, now: string): Promise<void> {
+  /**
+   * Nouveau bail, avec l'appel du dépôt de garantie à la date d'entrée (comme Qalimo) et les appels donnés (ceux du mois
+   * d'entrée, LIFE-245), en une seule transaction.
+   */
+  async creerBail(b: Bail, now: string, appels: Ecriture[] = []): Promise<void> {
     const ins = this.db
       .prepare(
         `INSERT INTO baux (id, bien_id, chambre, statut, prenom, nom, naissance, email, telephone, debut, fin, duree_mois, signature, type, loyer_hc, charges,
@@ -177,6 +180,13 @@ export class Store {
         this.db
           .prepare("INSERT INTO ecritures (bail_id, date, type, montant, libelle, periode, source, source_id, cree_le) VALUES (?, ?, 'appel_dg', ?, 'Dépôt de garantie', NULL, 'agent', NULL, ?)")
           .bind(b.id, b.debut, -b.depot, now),
+      );
+    }
+    for (const e of appels) {
+      stmts.push(
+        this.db
+          .prepare("INSERT INTO ecritures (bail_id, date, type, montant, libelle, periode, source, source_id, cree_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(e.bail_id, e.date, e.type, e.montant, e.libelle, e.periode, e.source, e.source_id, now),
       );
     }
     await this.db.batch(stmts);

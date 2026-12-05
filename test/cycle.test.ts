@@ -40,16 +40,16 @@ describe("actions du jour", () => {
     expect(types(actionsDuJour(carlos, [...dec, e("paiement", 20000, "2026-12-10")], [], "2026-12-26"))).toEqual(["alerte_loyer 2026-12", "avis 2027-01"].reverse());
   });
   it("rien pour les mois d'avant le cycle (Qalimo s'en occupait)", () => {
-    expect(actionsDuJour(carlos, [e("appel_loyer", -39000, "2026-11-05", "2026-11")], [], "2026-12-02")).toEqual([]);
+    expect(actionsDuJour(carlos, [e("appel_loyer", -39000, "2026-11-05", "2026-11"), ...dec, e("paiement", 44500, "2026-12-01")], [{ bail_id: carlos.id, type: "quittance", mois: "2026-12", palier: 1, cree_le: "2026-12-01T05:30:00Z" }], "2026-12-02")).toEqual([]);
   });
   it("assurance absente : rappel tous les 14 jours", () => {
     const b = bail({ fin: "2027-08-31", assurance: null });
-    expect(types(actionsDuJour(b, [], [], "2026-12-02"))).toEqual(["relance_assurance 2026-12"]);
+    expect(types(actionsDuJour(b, dec, [], "2026-12-02"))).toEqual(["relance_assurance 2026-12"]);
     const fait: EnvoiFait = { bail_id: b.id, type: "relance_assurance", mois: "2026-12", palier: 1, cree_le: "2026-12-02T05:30:00Z" };
-    expect(actionsDuJour(b, [], [fait], "2026-12-15")).toEqual([]);
-    expect(actionsDuJour(b, [], [fait], "2026-12-16")).toEqual([{ bail_id: b.id, type: "relance_assurance", mois: "2026-12", palier: 2 }]);
+    expect(actionsDuJour(b, dec, [fait], "2026-12-15")).toEqual([]);
+    expect(actionsDuJour(b, dec, [fait], "2026-12-16")).toEqual([{ bail_id: b.id, type: "relance_loyer", mois: "2026-12", palier: 1, manque: 44500 }, { bail_id: b.id, type: "relance_assurance", mois: "2026-12", palier: 2 }]);
   });
-  it("pas de rappel d'assurance à un locataire en préavis", () => expect(actionsDuJour(bail({ statut: "preavis", fin: "2026-12-07", assurance: null }), [], [], "2026-12-02")).toEqual([]));
+  it("pas de rappel d'assurance à un locataire en préavis", () => expect(actionsDuJour(bail({ statut: "preavis", fin: "2026-12-07", assurance: null }), dec, [], "2026-12-02")).toEqual([]));
   it("bail terminé : rien", () => expect(actionsDuJour(bail({ statut: "termine", assurance: null }), dec, [], "2026-12-16")).toEqual([]));
   it("mois suivant", () => expect([moisSuivant("2026-12"), moisSuivant("2027-01")]).toEqual(["2027-01", "2027-02"]));
 });

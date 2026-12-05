@@ -1,6 +1,6 @@
 // Outils MCP de la gestion locative. Phase 2 : baux, comptes, avis d'échéance et quittances en PDF.
 // Rien n'est envoyé à personne ici : les PDF sont produits, rangés dans D1 et donnés par un lien signé.
-import { checkDate, checkMois, euros, MetierError, solde, soldeDepot } from "../domain/calcul.js";
+import { appelsAInscrire, checkDate, checkMois, euros, MetierError, solde, soldeDepot } from "../domain/calcul.js";
 import { lancerCycle, resume, sourceDuBien, sourceEcriture } from "../cycle.js";
 import { creditsBanque } from "../services/enablebanking.js";
 import { ajouterJours } from "../domain/cycle.js";
@@ -160,7 +160,7 @@ export const TOOLS: T[] = [
     name: "bail_creer",
     title: "Nouveau bail",
     description:
-      "Crée le bail d'un nouveau locataire (montants en euros) et inscrit l'appel du dépôt de garantie à la date d'entrée. Par défaut : meublé, 12 mois, charges en provision, échéance le 5. Refuse une chambre encore occupée à cette date (corrige d'abord le bail sortant avec bail_modifier). Le cycle fera ensuite l'avis du premier mois (prorata) à partir du 25.",
+      "Crée le bail d'un nouveau locataire (montants en euros) et inscrit au compte l'appel du dépôt de garantie et les appels du mois d'entrée (loyer et charges, prorata), à la date d'entrée. Par défaut : meublé, 12 mois, charges en provision, échéance le 5. Refuse une chambre encore occupée à cette date (corrige d'abord le bail sortant avec bail_modifier). L'avis du mois d'entrée se produit avec avis_echeance ; le cycle fait ceux des mois suivants à partir du 25, et ventile le virement d'entrée (dépôt + premier loyer) en paiement du dépôt et du loyer.",
     inputSchema: {
       type: "object",
       properties: {
@@ -226,9 +226,11 @@ export const TOOLS: T[] = [
       );
       for (const k of ["naissance_lieu", "adresse_precedente", "dernier_loyer", "dernier_loyer_le", "irl_trimestre", "irl_valeur"] as const)
         if (a[k] !== undefined) (b as unknown as Record<string, unknown>)[k] = MODIFIABLES[k]!(a[k]);
-      await store.creerBail(b, iso(ctx.now()));
-      await store.journal("bail_creer", b.id, vueBail(b), iso(ctx.now()));
-      return { bail: vueBail(b), depot_appele: b.depot / 100 };
+      // Appels du mois d'entrée inscrits tout de suite (prorata) : sinon le compte reste en crédit (LIFE-245).
+      const appels = appelsAInscrire(b, b.debut.slice(0, 7));
+      await store.creerBail(b, iso(ctx.now()), appels);
+      await store.journal("bail_creer", b.id, { ...vueBail(b), appels }, iso(ctx.now()));
+      return { bail: vueBail(b), depot_appele: b.depot / 100, appels_inscrits: appels.map((e) => ({ type: e.type, mois: e.periode, montant: e.montant / 100, libelle: e.libelle })) };
     }),
   },
   {
